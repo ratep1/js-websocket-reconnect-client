@@ -389,6 +389,32 @@ describe("state transitions", () => {
 		expect(steps.at(-1)).toBe("open > closed");
 	});
 
+	it("goes straight to closed when the socket cannot be created", () => {
+		const { client, steps } = record({
+			WebSocketImpl: class {
+				constructor() {
+					throw new SyntaxError("bad url");
+				}
+			} as unknown as WebSocketConstructor,
+		});
+		client.connect().catch(() => {});
+		expect(steps).toEqual(["idle > closed"]);
+		expect(client.state).toMatchObject({ kind: "closed", reason: "fatal" });
+	});
+
+	it("restart() and connect() go to connecting from any other state", async () => {
+		const { client, steps } = record({ backoffBase: 100 });
+		await connectOpen(client);
+		client.restart();
+		expect(steps.at(-1)).toBe("open > connecting");
+		MockWebSocket.last.simulateFailure();
+		client.connect().catch(() => {});
+		expect(steps.at(-1)).toBe("waiting > connecting");
+		client.close();
+		client.connect().catch(() => {});
+		expect(steps.at(-1)).toBe("closing > connecting");
+	});
+
 	it("close() passes through closing only when there is a socket", async () => {
 		const waiting = record({ backoffBase: 100 });
 		(await connectOpen(waiting.client)).simulateFailure();

@@ -61,10 +61,11 @@ CommonJS returns the class itself: `const WebSocketClient = require("js-websocke
 The client is an explicit state machine. `client.state` and the `statechange` event expose it:
 
 ```
-idle / closed ──connect()──▶ connecting ──opened──▶ open
+idle / waiting / closing / closed ──connect()──▶ connecting ──opened──▶ open
+any ──restart()──▶ connecting
 connecting / open ──connection lost, heartbeat timeout──▶ waiting (backoff) ──timer──▶ connecting
 connecting / open ──lost, but no more attempts / policy says no──▶ closed { reason: "exhausted" | "policy" }
-connecting ──the socket cannot be created──▶ closed { reason: "fatal" }
+any ──a new socket cannot be created──▶ closed { reason: "fatal" }
 
 connecting / open ──close()──▶ closing ──▶ closed { reason: "client" }
 idle / waiting ──close()──▶ closed { reason: "client" }
