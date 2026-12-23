@@ -6,12 +6,14 @@ import WebSocketClient, {
 	constantBackoff,
 	jsonCodec,
 	type WebSocketClient as Named,
+	schemaCodec,
 	WebSocketClientError,
 	type WebSocketClientErrorCode,
 	type WebSocketClientOptions,
 	type WebSocketConstructor,
 } from "js-websocket-reconnect-client";
 import WS from "ws";
+import { z } from "zod";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const expectType = <_T extends true>() => {};
@@ -42,6 +44,18 @@ void sent;
 
 // Without type arguments messages are `unknown`, not `any`.
 new WebSocketClient("ws://x").on("message", ({ data }) => expectType<Equal<typeof data, unknown>>());
+
+// With a schema the message type comes from the schema's output.
+const Message = z.object({ at: z.string().transform((value) => new Date(value)) });
+const checked = new WebSocketClient("ws://x", undefined, { codec: schemaCodec(Message) });
+checked.on("message", ({ data }) => expectType<Equal<typeof data, { at: Date }>>());
+checked.on("messageerror", ({ error, event }) => {
+	expectType<Equal<typeof error, WebSocketClientError>>();
+	expectType<Equal<typeof event, MessageEvent>>();
+});
+new WebSocketClient<{ at: Date }, Out>("ws://x", undefined, { codec: schemaCodec(Message) });
+// @ts-expect-error the schema does not produce `In`
+new WebSocketClient<In, Out>("ws://x", undefined, { codec: schemaCodec(Message) });
 
 // The state narrows on `kind`.
 const state: ConnectionState = client.state;

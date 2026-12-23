@@ -165,8 +165,8 @@ describe("client under random sequences of events", () => {
 describe("backoff strategies", () => {
 	const random = fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true });
 
-	it("exponential: stays in [min(base, max), max + jitter], never shrinks, and honours maxAttempts", () => {
-		fc.assert(
+	it("exponential: stays in [base, max + jitter], never shrinks, and honours maxAttempts", async () => {
+		await fc.assert(
 			fc.property(
 				fc.nat(10_000),
 				fc.nat(100_000),
@@ -174,13 +174,14 @@ describe("backoff strategies", () => {
 				fc.integer({ min: 1, max: 50 }),
 				fc.integer({ min: 1, max: 2000 }),
 				random,
-				(base, max, jitter, maxAttempts, attempt, r) => {
+				(base, extra, jitter, maxAttempts, attempt, r) => {
+					const max = base + extra;
 					const delay = exponentialBackoff({ base, max, jitter, maxAttempts, random: () => r }).delay(attempt);
 					if (attempt > maxAttempts) {
 						expect(delay).toBeNull();
 						return;
 					}
-					expect(delay).toBeGreaterThanOrEqual(Math.min(base, max));
+					expect(delay).toBeGreaterThanOrEqual(base);
 					expect(delay).toBeLessThanOrEqual(max + jitter);
 					const next = exponentialBackoff({ base, max, jitter, maxAttempts: 0, random: () => r }).delay(attempt + 1);
 					expect(next).toBeGreaterThanOrEqual(delay as number);
@@ -189,8 +190,8 @@ describe("backoff strategies", () => {
 		);
 	});
 
-	it("constant: stays in [delay, delay + jitter]", () => {
-		fc.assert(
+	it("constant: stays in [delay, delay + jitter]", async () => {
+		await fc.assert(
 			fc.property(
 				fc.nat(100_000),
 				fc.nat(1000),

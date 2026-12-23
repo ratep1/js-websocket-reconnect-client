@@ -2,6 +2,8 @@ export type WebSocketClientErrorCode =
 	| "ABORTED"
 	| "CLOSED_BY_CLIENT"
 	| "CONNECT_FAILED"
+	| "DECODE"
+	| "INVALID_OPTIONS"
 	| "INVALID_SOCKET"
 	| "NO_IMPLEMENTATION"
 	| "QUEUE_FULL"
@@ -11,7 +13,7 @@ export type WebSocketClientErrorCode =
 	| "SERIALIZE"
 	| "TIMEOUT";
 
-/** Every error the client rejects with. Branch on `code`, not on the message. */
+/** Every error the client throws, rejects with or reports. Branch on `code`, not on the message. */
 export class WebSocketClientError extends Error {
 	readonly code: WebSocketClientErrorCode;
 	/** The original error, if there is one. */

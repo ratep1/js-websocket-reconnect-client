@@ -9,6 +9,7 @@ import { OutgoingQueue } from "./queue.ts";
 import { type ConnectionState, connectionOf, type InternalState, toPublicState } from "./state.ts";
 import { constantBackoff, exponentialBackoff } from "./strategies/backoff.ts";
 import { jsonCodec, type OutgoingPayload, rawCodec, snapshotPayload } from "./strategies/codec.ts";
+import { checkNumber, MAX_DELAY } from "./validate.ts";
 
 export type EventHandler = (event: Event) => void;
 // biome-ignore lint/suspicious/noExplicitAny: legacy handler signature; use `client.on("message")` for typed data.
@@ -19,6 +20,8 @@ export type ErrorHandler = (event: Event) => void;
 export interface ClientEvents<In = unknown> {
 	open: Event;
 	message: { data: In; event: MessageEvent };
+	/** An incoming message the codec rejected (code `DECODE`). It is dropped; the connection stays open. */
+	messageerror: { error: WebSocketClientError; event: MessageEvent };
 	close: CloseEvent;
 	error: Event;
 	statechange: { prev: ConnectionState; next: ConnectionState };
@@ -32,7 +35,7 @@ export interface ConnectOptions {
 }
 
 export interface SendAsyncOptions {
-	/** Reject after this many ms; `0` = no timeout. Default `10000`. */
+	/** Reject after this many ms; `0` or `Infinity` = no timeout. Default `10000`. */
 	timeout?: number;
 	/** Abort while the message is still queued. */
 	signal?: AbortSignal;
@@ -93,8 +96,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 	constructor(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>) {
 		this.url = url;
-		if (protocols !== undefined) this.protocols = protocols;
-		this.options = resolveOptions(options);
+		// `null` and `""` are placeholders for "none" in plain JavaScript, as in 0.0.15.
+		if (protocols) this.protocols = protocols;
+		this.options = resolveOptions(options ?? {});
 
 		const { clock, logger, maxQueueSize, heartbeatInterval, heartbeatTimeout, pingMessage } = this.options;
 		this.emitter = new TypedEmitter((error, type) =>
@@ -219,14 +223,16 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		this.closeGracefully(first, second as string | undefined);
 	}
 
-	/** `close()`, then wait for the close event (at most `timeout` ms). */
+	/** `close()`, then wait for the close event (at most `timeout` ms; `Infinity` = no limit). */
 	shutdown(timeout = 5000): Promise<void> {
 		const hasSocket = connectionOf(this.current) !== undefined;
 		const done = hasSocket
 			? new Promise<void>((resolve) => {
-					const timer = this.options.clock.setTimeout(resolve, timeout);
+					const { clock } = this.options;
+					const limited = timeout !== Number.POSITIVE_INFINITY;
+					const timer = limited && clock.setTimeout(resolve, Math.min(timeout, MAX_DELAY));
 					this.closeWaiters.push(() => {
-						this.options.clock.clearTimeout(timer);
+						if (limited) clock.clearTimeout(timer);
 						resolve();
 					});
 				})
@@ -493,10 +499,14 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		try {
 			allowed = shouldReconnect && reconnectPolicy(event, next);
 			if (allowed) delay = backoff.delay(next);
+			if (delay !== null) {
+				checkNumber("backoff.delay()", delay);
+				delay = Math.min(delay, MAX_DELAY);
+			}
 		} catch (error) {
 			callbackError = new WebSocketClientError(
 				"RECONNECT_REJECTED",
-				`reconnectPolicy or backoff threw: ${toError(error).message}`,
+				`reconnectPolicy or backoff failed: ${toError(error).message}`,
 				{ cause: error },
 			);
 		}
@@ -570,8 +580,13 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		let data: In;
 		try {
 			data = this.options.codec.decode(event.data);
-		} catch (error) {
-			this.options.logger.error?.("[WebSocketClient] failed to decode message:", error);
+		} catch (cause) {
+			const error =
+				cause instanceof WebSocketClientError && cause.code === "DECODE"
+					? cause
+					: new WebSocketClientError("DECODE", `Failed to decode message: ${toError(cause).message}`, { cause });
+			if (this.emitter.listenerCount("messageerror")) this.emitter.emit("messageerror", { error, event });
+			else this.options.logger.error?.("[WebSocketClient] failed to decode message:", error);
 			return;
 		}
 		this.emitter.emit("message", { data, event });

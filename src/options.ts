@@ -2,6 +2,7 @@ import { type Clock, systemClock } from "./clock.ts";
 import type { WebSocketConstructor } from "./connection.ts";
 import { type BackoffStrategy, exponentialBackoff } from "./strategies/backoff.ts";
 import { type Codec, jsonCodec, rawCodec } from "./strategies/codec.ts";
+import { check, checkNumber, MAX_DELAY } from "./validate.ts";
 
 export interface Logger {
 	debug?: (...args: unknown[]) => void;
@@ -28,7 +29,7 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 
 	/** Shorthand for `exponentialBackoff({ base })`, ignored when `backoff` is set. Default: `1000`. */
 	backoffBase?: number;
-	/** Shorthand for `exponentialBackoff({ max })`, ignored when `backoff` is set. Default: `30000`. */
+	/** Shorthand for `exponentialBackoff({ max })`, ignored when `backoff` is set. Default: `30000`, or `backoffBase` if that is higher. */
 	backoffMax?: number;
 	/** Shorthand for `exponentialBackoff({ jitter })`, ignored when `backoff` is set. Default: `300`. */
 	backoffJitter?: number;
@@ -120,11 +121,43 @@ const DEFAULTS = {
 	debug: false,
 } as const;
 
-/** Merge defaults and turn the flat legacy shorthands into strategies. */
+/** One value of the right type for every option. */
+const SAMPLES: Record<string, unknown> = {
+	...DEFAULTS,
+	backoff: {},
+	codec: {},
+	clock: {},
+	reconnectPolicy: resolveOptions,
+	WebSocketImpl: resolveOptions,
+	binaryType: "",
+};
+/** Numbers that never become a timer delay as they are, so they have no upper limit. */
+const UNLIMITED = ["backoffMax", "reconnectRetryMaxNumber", "resetBackoffAfter", "maxQueueSize"];
+
+/** For values TypeScript cannot check: plain JavaScript, configuration files, environment variables. */
+function validate(given: Record<string, unknown>): void {
+	for (const [name, value] of Object.entries(given)) {
+		const type = typeof SAMPLES[name];
+		if (type === "number") checkNumber(name, value, UNLIMITED.includes(name) ? undefined : MAX_DELAY);
+		else if (name === "errorPolicy") check(name, value, value === "notify" || value === "close", '"notify" or "close"');
+		else if (type !== "undefined" && !(name === "pingMessage" && typeof value === "function")) {
+			check(name, value, value !== null && typeof value === type, `of type ${type}`);
+		}
+	}
+}
+
+/** Validate, merge defaults and turn the flat legacy shorthands into strategies. */
 export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out> = {}): ResolvedOptions<In, Out> {
+	check("options", options, options !== null && typeof options === "object", "of type object");
 	const given = stripUndefined(options);
-	const backoffBase = given.backoffBase ?? given.reconnectRetryTimeout ?? DEFAULTS.backoffBase;
-	const flat = { ...DEFAULTS, ...given, backoffBase };
+	validate(given);
+	const givenBase = given.backoffBase ?? given.reconnectRetryTimeout;
+	const backoffBase = givenBase ?? DEFAULTS.backoffBase;
+	const backoffMax = given.backoffMax ?? Math.max(DEFAULTS.backoffMax, backoffBase);
+	if (givenBase !== undefined && given.backoff === undefined) {
+		check("backoffMax", backoffMax, backoffMax >= backoffBase, `>= backoffBase (${backoffBase})`);
+	}
+	const flat = { ...DEFAULTS, ...given, backoffBase, backoffMax };
 	// Legacy: `reconnectRetryTimeout: 0` disabled reconnecting in 0.0.x.
 	if (given.reconnectRetryTimeout === 0 && given.backoffBase === undefined && given.backoff === undefined) {
 		flat.shouldReconnect = false;
@@ -135,8 +168,9 @@ export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out>
 		backoff:
 			given.backoff ??
 			exponentialBackoff({
-				base: flat.backoffBase,
-				max: flat.backoffMax,
+				// Only a `max` below the default base may get here; the base is then capped by it.
+				base: Math.min(backoffBase, backoffMax),
+				max: backoffMax,
 				jitter: flat.backoffJitter,
 				maxAttempts: flat.reconnectRetryMaxNumber,
 			}),

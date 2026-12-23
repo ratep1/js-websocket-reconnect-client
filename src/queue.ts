@@ -1,6 +1,7 @@
 import type { Clock, TimerHandle } from "./clock.ts";
 import { toError, WebSocketClientError } from "./errors.ts";
 import type { OutgoingPayload } from "./strategies/codec.ts";
+import { MAX_DELAY } from "./validate.ts";
 
 interface QueueItem {
 	/** Already encoded, so encoding errors surface when the message is sent, not on flush. */
@@ -49,10 +50,10 @@ export class OutgoingQueue {
 				return;
 			}
 			const item: QueueItem = { payload, resolve, reject };
-			if (timeout > 0) {
+			if (timeout > 0 && timeout !== Number.POSITIVE_INFINITY) {
 				item.timer = this.clock.setTimeout(
 					() => this.remove(item, new WebSocketClientError("TIMEOUT", "sendAsync timeout")),
-					timeout,
+					Math.min(timeout, MAX_DELAY),
 				);
 			}
 			if (signal) {
