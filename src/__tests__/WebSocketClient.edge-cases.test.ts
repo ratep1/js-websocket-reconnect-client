@@ -1,0 +1,259 @@
+import WebSocketClient, { WebSocketClientError, type WebSocketClientOptions } from "../index";
+import { MockWebSocket } from "./helpers/MockWebSocket";
+
+const URL = "ws://localhost:1234";
+const silentLogger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+function createClient<In = unknown, Out = unknown>(options: WebSocketClientOptions<In, Out> = {}) {
+	// No cast: MockWebSocket satisfies the structural `WebSocketConstructor`.
+	return new WebSocketClient<In, Out>(URL, undefined, {
+		WebSocketImpl: MockWebSocket,
+		logger: silentLogger,
+		backoffJitter: 0,
+		...options,
+	});
+}
+
+async function connectOpen<I, O>(client: WebSocketClient<I, O>) {
+	const promise = client.connect();
+	MockWebSocket.last.simulateOpen();
+	await promise;
+	return MockWebSocket.last;
+}
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	MockWebSocket.reset();
+	for (const fn of Object.values(silentLogger)) fn.mockClear();
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+describe("sending without a queue (maxQueueSize: 0)", () => {
+	it("sendAsync() sends directly while connected", async () => {
+		const client = createClient<unknown, string>({ maxQueueSize: 0, parsedMessage: false });
+		const ws = await connectOpen(client);
+		await expect(client.sendAsync("x")).resolves.toBeUndefined();
+		expect(ws.sent).toEqual(["x"]);
+	});
+
+	it("sendAsync() still rejects QUEUE_FULL while disconnected", async () => {
+		const client = createClient({ maxQueueSize: 0 });
+		await expect(client.sendAsync("x")).rejects.toMatchObject({ code: "QUEUE_FULL" });
+	});
+
+	it("sendAsync() rejects SERIALIZE on the direct path", async () => {
+		const client = createClient<unknown, unknown>({ maxQueueSize: 0 });
+		await connectOpen(client);
+		const circular: Record<string, unknown> = {};
+		circular.self = circular;
+		await expect(client.sendAsync(circular)).rejects.toMatchObject({ code: "SERIALIZE" });
+	});
+
+	it("sendAsync() buffers when the direct write throws", async () => {
+		const client = createClient<unknown, string>({ parsedMessage: false });
+		let ws = await connectOpen(client);
+		ws.throwOnSend = true;
+		const sent = client.sendAsync("x");
+		expect(client.getQueueSize()).toBe(1);
+		ws.simulateFailure();
+		await vi.advanceTimersByTimeAsync(1000);
+		ws = MockWebSocket.last;
+		ws.simulateOpen();
+		await expect(sent).resolves.toBeUndefined();
+		expect(ws.sent).toEqual(["x"]);
+	});
+});
+
+describe("send() while the socket is closing", () => {
+	it("buffers instead of writing to a CLOSING socket, and delivers after the reconnect", async () => {
+		const client = createClient<unknown, string>({ parsedMessage: false });
+		let ws = await connectOpen(client);
+		ws.readyState = MockWebSocket.CLOSING; // server started the close handshake
+		expect(client.send("save")).toBe(true);
+		expect(client.getQueueSize()).toBe(1);
+		expect(ws.sent).toEqual([]);
+
+		ws.simulateClose(1001);
+		await vi.advanceTimersByTimeAsync(1000);
+		ws = MockWebSocket.last;
+		ws.simulateOpen();
+		expect(ws.sent).toEqual(["save"]);
+	});
+});
+
+describe("backoff across connections that drop right after opening", () => {
+	it("keeps counting attempts and gives up", async () => {
+		const client = createClient({ backoffBase: 100, backoffMax: 10_000, reconnectRetryMaxNumber: 3 });
+		const delays: number[] = [];
+		const failed = vi.fn();
+		client.on("reconnecting", ({ delay }) => delays.push(delay));
+		client.on("reconnectfailed", failed);
+
+		void client.connect();
+		for (let i = 0; i < 4; i++) {
+			const ws = MockWebSocket.last;
+			ws.simulateOpen();
+			await vi.advanceTimersByTimeAsync(50);
+			ws.simulateClose(1011);
+			await vi.advanceTimersByTimeAsync(10_000);
+		}
+		expect(delays).toEqual([100, 200, 400]);
+		expect(failed).toHaveBeenCalledWith({ attempts: 3 });
+		expect(client.state).toMatchObject({ kind: "closed", reason: "exhausted" });
+	});
+
+	it("starts over after a connection stayed open for resetBackoffAfter", async () => {
+		const client = createClient({ backoffBase: 100, backoffMax: 10_000, resetBackoffAfter: 1000 });
+		const delays: number[] = [];
+		client.on("reconnecting", ({ delay }) => delays.push(delay));
+
+		let ws = await connectOpen(client);
+		ws.simulateClose(1011); // quick drop: attempt 1
+		await vi.advanceTimersByTimeAsync(100);
+		ws = MockWebSocket.last;
+		ws.simulateOpen();
+		ws.simulateClose(1011); // quick drop again: attempt 2
+		await vi.advanceTimersByTimeAsync(200);
+		ws = MockWebSocket.last;
+		ws.simulateOpen();
+		await vi.advanceTimersByTimeAsync(1000); // stable
+		ws.simulateClose(1011); // back to attempt 1
+		expect(delays).toEqual([100, 200, 100]);
+	});
+
+	it("resets on every open with resetBackoffAfter: 0", async () => {
+		const client = createClient({ backoffBase: 100, resetBackoffAfter: 0 });
+		const delays: number[] = [];
+		client.on("reconnecting", ({ delay }) => delays.push(delay));
+		let ws = await connectOpen(client);
+		ws.simulateClose(1011);
+		await vi.advanceTimersByTimeAsync(100);
+		ws = MockWebSocket.last;
+		ws.simulateOpen();
+		ws.simulateClose(1011);
+		expect(delays).toEqual([100, 100]);
+	});
+
+	it("a heartbeat timeout right after opening also continues the backoff", async () => {
+		const client = createClient({
+			backoffBase: 100,
+			backoffMax: 10_000,
+			heartbeatInterval: 10,
+			heartbeatTimeout: 20,
+			pingMessage: "ping",
+		});
+		const attempts: number[] = [];
+		client.on("reconnecting", ({ attempt }) => attempts.push(attempt));
+		await connectOpen(client);
+		await vi.advanceTimersByTimeAsync(30); // heartbeat timeout → attempt 1
+		await vi.advanceTimersByTimeAsync(100);
+		MockWebSocket.last.simulateOpen();
+		await vi.advanceTimersByTimeAsync(30); // again, within resetBackoffAfter → attempt 2
+		expect(attempts).toEqual([1, 2]);
+	});
+});
+
+describe("statechange listeners that change the state", () => {
+	it("close() from statechange(open) leaves no heartbeat timer and no open event", async () => {
+		const client = createClient({ heartbeatInterval: 5000, pingMessage: "ping" });
+		const onOpen = vi.fn();
+		client.on("open", onOpen);
+		client.on("statechange", ({ next }) => {
+			if (next.kind === "open") client.close();
+		});
+		const connected = client.connect();
+		const ws = MockWebSocket.last;
+		ws.simulateOpen();
+		await expect(connected).rejects.toMatchObject({ code: "CLOSED_BY_CLIENT" });
+		ws.simulateClose(1000);
+		expect(onOpen).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("restart() from statechange(open) keeps connect() pending until the new socket opens", async () => {
+		const client = createClient();
+		let restarted = false;
+		client.on("statechange", ({ next }) => {
+			if (next.kind === "open" && !restarted) {
+				restarted = true;
+				client.restart();
+			}
+		});
+		const connected = vi.fn();
+		void client.connect().then(connected);
+		MockWebSocket.last.simulateOpen();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.state.kind).toBe("connecting");
+		expect(connected).not.toHaveBeenCalled();
+		MockWebSocket.last.simulateOpen();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(connected).toHaveBeenCalled();
+	});
+
+	it("connect() from statechange(closed) after a fatal error is not rejected with it", async () => {
+		let throwOnce = true;
+		class FlakyWebSocket extends MockWebSocket {
+			constructor(url: string, protocols?: string | string[]) {
+				if (throwOnce) {
+					throwOnce = false;
+					throw new Error("bad url");
+				}
+				super(url, protocols);
+			}
+		}
+		const client = createClient({ WebSocketImpl: FlakyWebSocket });
+		let retry: Promise<void> | undefined;
+		client.on("statechange", ({ next }) => {
+			if (next.kind === "closed" && !retry) retry = client.connect();
+		});
+		await expect(client.connect()).rejects.toMatchObject({ code: "INVALID_SOCKET" });
+		MockWebSocket.last.simulateOpen();
+		await expect(retry).resolves.toBeUndefined();
+	});
+});
+
+describe("sending after the client gave up", () => {
+	it("send() returns false and sendAsync() rejects with the stop reason", async () => {
+		const client = createClient({ backoffBase: 1, reconnectRetryMaxNumber: 1 });
+		void client.connect();
+		MockWebSocket.last.simulateFailure();
+		await vi.advanceTimersByTimeAsync(1);
+		MockWebSocket.last.simulateFailure();
+		expect(client.state).toMatchObject({ kind: "closed", reason: "exhausted" });
+
+		expect(client.send("x")).toBe(false);
+		await expect(client.sendAsync("x", { timeout: 0 })).rejects.toMatchObject({ code: "RECONNECT_EXHAUSTED" });
+	});
+
+	it("rejects RECONNECT_REJECTED when the policy stopped reconnecting", async () => {
+		const client = createClient({ reconnectPolicy: () => false });
+		const ws = await connectOpen(client);
+		ws.simulateClose(4001);
+		const error = await client.sendAsync("x").catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(WebSocketClientError);
+		expect(error).toMatchObject({ code: "RECONNECT_REJECTED" });
+	});
+
+	it("accepts messages again after connect()", async () => {
+		const client = createClient<unknown, string>({ reconnectPolicy: () => false, parsedMessage: false });
+		let ws = await connectOpen(client);
+		ws.simulateClose(4001);
+		ws = await connectOpen(client);
+		expect(client.send("x")).toBe(true);
+		expect(ws.sent).toEqual(["x"]);
+	});
+});
+
+describe("once() + off()", () => {
+	it("off() with the same function cancels a once() listener", async () => {
+		const client = createClient();
+		const onOpen = vi.fn();
+		client.once("open", onOpen);
+		client.off("open", onOpen);
+		await connectOpen(client);
+		expect(onOpen).not.toHaveBeenCalled();
+	});
+});

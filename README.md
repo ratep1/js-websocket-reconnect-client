@@ -93,12 +93,13 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `codec` | `jsonCodec()` | `{ encode(data): string \| binary, decode(raw): In }`. |
 | `backoffBase` / `backoffMax` / `backoffJitter` / `reconnectRetryMaxNumber` | `1000` / `30000` / `300` / `10` | Shorthands for the default `exponentialBackoff`. `0` attempts means unlimited. Ignored when `backoff` is set. |
 | `parsedMessage` | `true` | Shorthand: `false` selects `rawCodec()`. |
-| `maxQueueSize` | `100` | Messages buffered while disconnected; `0` disables buffering. |
+| `maxQueueSize` | `100` | Messages buffered while disconnected; `0` disables buffering (sending while connected still works). |
+| `resetBackoffAfter` | `5000` | ms a connection must stay open before the attempt counter resets. A quick accept-then-drop keeps backing off. `0` resets on every open. |
 | `heartbeatInterval` / `heartbeatTimeout` | `0` / `0` | Heartbeat tick, and reconnect after this much inactivity (ms). |
 | `pingMessage` | – | `string` or `() => string` sent on every heartbeat tick. |
 | `errorPolicy` | `"notify"` | `"close"` also closes the socket on `error` (reconnect still applies). |
 | `binaryType` | – | Applied to every new socket. |
-| `WebSocketImpl` | global `WebSocket` | WebSocket constructor. |
+| `WebSocketImpl` | global `WebSocket` | WebSocket constructor, e.g. from `ws`. Any class matching `WebSocketLike` works without a cast. |
 | `clock` | global timers | `{ now, setTimeout, clearTimeout, setInterval, clearInterval }`. |
 | `logger` / `debug` | `console` / `false` | Warnings and errors, plus lifecycle logs when `debug` is on. |
 | `reconnectRetryTimeout`, `shouldReconnectOnClose` | – | **Deprecated** aliases for `backoffBase` and `reconnectPolicy`. |
@@ -135,8 +136,8 @@ Any number of listeners can subscribe. A listener that throws is logged and does
 
 | Method | Description |
 |---|---|
-| `send(data): boolean` | Sends, or buffers while offline. Returns `false` if the message was dropped. |
-| `sendAsync(data, { timeout = 10000, signal }?)` | Resolves once the message is handed to the socket. |
+| `send(data): boolean` | Sends, or buffers while offline. Returns `false` if the message was dropped, including after `close()` and once the client stopped reconnecting (see `state.error`). |
+| `sendAsync(data, { timeout = 10000, signal }?)` | Resolves once the message is handed to the socket. Rejects immediately after `close()` or once the client stopped reconnecting. |
 
 ### Errors
 

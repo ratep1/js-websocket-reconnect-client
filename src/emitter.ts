@@ -6,6 +6,8 @@ export type Listener<P> = (payload: P) => void;
  */
 export class TypedEmitter<Events extends object> {
 	private listeners = new Map<keyof Events, Set<Listener<never>>>();
+	/** `once()` registers a wrapper; this maps the caller's listener to it so `off()` can find it. */
+	private onceWrappers = new Map<keyof Events, Map<Listener<never>, Listener<never>>>();
 
 	constructor(private readonly onListenerError: (error: unknown, type: keyof Events) => void) {}
 
@@ -20,16 +22,36 @@ export class TypedEmitter<Events extends object> {
 		return () => this.off(type, listener);
 	}
 
+	/** Subscribe for one call. `off(type, listener)` with the same listener also cancels it. */
 	once<K extends keyof Events>(type: K, listener: Listener<Events[K]>): () => void {
-		const off = this.on(type, (payload) => {
-			off();
+		let wrappers = this.onceWrappers.get(type);
+		if (!wrappers) {
+			wrappers = new Map();
+			this.onceWrappers.set(type, wrappers);
+		}
+		const cancel = () => this.off(type, listener);
+		// Like `on()`, registering the same listener twice is a no-op.
+		if (wrappers.has(listener as Listener<never>)) return cancel;
+		const wrapper: Listener<Events[K]> = (payload) => {
+			// Remove only this one-shot registration, not an `on()` of the same function.
+			wrappers.delete(listener as Listener<never>);
+			this.listeners.get(type)?.delete(wrapper as Listener<never>);
 			listener(payload);
-		});
-		return off;
+		};
+		wrappers.set(listener as Listener<never>, wrapper as Listener<never>);
+		this.on(type, wrapper);
+		return cancel;
 	}
 
 	off<K extends keyof Events>(type: K, listener: Listener<Events[K]>): void {
-		this.listeners.get(type)?.delete(listener as Listener<never>);
+		const set = this.listeners.get(type);
+		set?.delete(listener as Listener<never>);
+		const wrappers = this.onceWrappers.get(type);
+		const wrapper = wrappers?.get(listener as Listener<never>);
+		if (wrapper) {
+			wrappers?.delete(listener as Listener<never>);
+			set?.delete(wrapper);
+		}
 	}
 
 	emit<K extends keyof Events>(type: K, payload: Events[K]): void {

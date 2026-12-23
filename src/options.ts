@@ -34,6 +34,12 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 	backoffJitter?: number;
 	/** Shorthand for `exponentialBackoff({ maxAttempts })`; `0` = unlimited. Ignored when `backoff` is set. Default: `10`. */
 	reconnectRetryMaxNumber?: number;
+	/**
+	 * A connection must stay open this long (ms) before the reconnect attempt counter resets.
+	 * A server that accepts and then drops the connection right away therefore still backs off
+	 * and eventually exhausts the attempts. `0` resets on every open. Default: `5000`.
+	 */
+	resetBackoffAfter?: number;
 	/** @deprecated Use `backoffBase` or `backoff`. Used as `backoffBase` when that is not set. */
 	reconnectRetryTimeout?: number;
 	/** Shorthand: `false` selects `rawCodec()`. Ignored when `codec` is set. Default: `true`. */
@@ -76,6 +82,7 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
 	backoffMax: number;
 	backoffJitter: number;
 	reconnectRetryMaxNumber: number;
+	resetBackoffAfter: number;
 	reconnectRetryTimeout: number;
 	parsedMessage: boolean;
 	maxQueueSize: number;
@@ -96,6 +103,7 @@ const DEFAULTS = {
 	backoffMax: 30000,
 	backoffJitter: 300,
 	reconnectRetryMaxNumber: 10,
+	resetBackoffAfter: 5000,
 	reconnectRetryTimeout: 1000,
 	parsedMessage: true,
 	maxQueueSize: 100,

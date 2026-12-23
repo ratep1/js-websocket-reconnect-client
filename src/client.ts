@@ -8,7 +8,7 @@ import { type ResolvedOptions, resolveOptions, type WebSocketClientOptions } fro
 import { OutgoingQueue } from "./queue";
 import { type ConnectionState, connectionOf, type InternalState, toPublicState } from "./state";
 import { constantBackoff, exponentialBackoff } from "./strategies/backoff";
-import { jsonCodec, rawCodec } from "./strategies/codec";
+import { jsonCodec, type OutgoingPayload, rawCodec } from "./strategies/codec";
 
 export type EventHandler = (event: Event) => void;
 // biome-ignore lint/suspicious/noExplicitAny: legacy handler signature; use `client.on("message")` for typed data.
@@ -244,17 +244,19 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 	/**
 	 * Send now, or buffer until the next open. Returns `true` if sent or buffered, `false` if
-	 * dropped (queue full, unserializable, socket error, or after `close()`).
+	 * dropped (queue full, unserializable, socket error, after `close()`, or once the client has
+	 * stopped reconnecting — see `state.error`).
 	 */
 	send(data: Out): boolean {
-		if (this.isClosedByClient()) {
-			this.options.logger.warn?.("[WebSocketClient] send() after close() — message dropped");
+		const stopped = this.stoppedError();
+		if (stopped) {
+			this.options.logger.warn?.(`[WebSocketClient] send() while closed (${stopped.code}) — message dropped`);
 			return false;
 		}
-		const state = this.current;
-		if (state.kind === "open" && this.queue.size === 0) {
+		const socket = this.writableSocket();
+		if (socket) {
 			try {
-				state.connection.socket.send(this.options.codec.encode(data));
+				socket.send(this.options.codec.encode(data));
 				return true;
 			} catch (error) {
 				this.options.logger.error?.("[WebSocketClient] send() failed:", error);
@@ -276,7 +278,28 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	 */
 	sendAsync(data: Out, options: SendAsyncOptions | number = {}): Promise<void> {
 		const { timeout = 10000, signal } = typeof options === "number" ? { timeout: options } : options;
-		if (this.isClosedByClient()) return Promise.reject(closedByClientError());
+		const stopped = this.stoppedError();
+		if (stopped) return Promise.reject(stopped);
+		if (signal?.aborted) {
+			return Promise.reject(new WebSocketClientError("ABORTED", "sendAsync() aborted", { cause: signal.reason }));
+		}
+		// Connected with nothing queued: send directly, so `maxQueueSize: 0` only disables buffering.
+		const socket = this.writableSocket();
+		if (socket) {
+			let payload: OutgoingPayload;
+			try {
+				payload = this.options.codec.encode(data);
+			} catch (error) {
+				return Promise.reject(new WebSocketClientError("SERIALIZE", toError(error).message, { cause: error }));
+			}
+			try {
+				socket.send(payload);
+				return Promise.resolve();
+			} catch (error) {
+				// Fall through to the queue: it is retried on the next open.
+				this.options.logger.error?.("[WebSocketClient] sendAsync() failed, buffering:", error);
+			}
+		}
 		const sent = this.queue.pushAwaitable(data, { timeout, signal });
 		this.flushQueue();
 		return sent;
@@ -366,6 +389,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		const prevConnection = connectionOf(prev);
 		if (prevConnection && connectionOf(next) !== prevConnection) prevConnection.dispose();
 		if (prev.kind === "open" && next.kind !== "open") this.heartbeat.stop();
+		// Entry action, before listeners run: a listener that leaves `open` stops it again.
+		if (next.kind === "open" && prev.kind !== "open") this.heartbeat.start();
 
 		this.debug(`${prev.kind} → ${next.kind}`);
 		this.emitter.emit("statechange", { prev: toPublicState(prev), next: toPublicState(next) });
@@ -386,7 +411,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 		let socket: WebSocket;
 		try {
-			socket = this.protocols !== undefined ? new Impl(this.url, this.protocols) : new Impl(this.url);
+			// The public getters expose the socket as a DOM `WebSocket`; custom implementations are
+			// only required to provide `WebSocketLike`.
+			socket = (this.protocols !== undefined ? new Impl(this.url, this.protocols) : new Impl(this.url)) as WebSocket;
 		} catch (error) {
 			// Invalid URL / protocols will not fix themselves — no retry.
 			this.fail(new WebSocketClientError("INVALID_SOCKET", toError(error).message, { cause: error }));
@@ -459,23 +486,27 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (this.current.kind === "waiting" && this.current.timer === timer) this.startAttempt(this.current.attempt);
 	}
 
+	// Pending work is settled before the state change, so anything a `statechange` listener starts
+	// (e.g. a new `connect()`) is not rejected along with it.
 	private stop(reason: "policy" | "exhausted" | "fatal", error: WebSocketClientError): void {
-		this.setState({ kind: "closed", reason, error });
 		this.queue.rejectAll(error);
+		this.setState({ kind: "closed", reason, error });
 	}
 
 	private fail(error: WebSocketClientError): void {
 		this.options.logger.error?.("[WebSocketClient]", error.message);
-		this.stop("fatal", error);
 		this.settleOpenWaiters(error);
+		this.stop("fatal", error);
 	}
 
 	// ── Connection events ─────────────────────────────────────────────────────
 
 	private handleOpen(connection: Connection, event: Event): void {
-		if (this.current.kind !== "connecting" || this.current.connection !== connection) return;
-		this.setState({ kind: "open", connection });
-		this.heartbeat.start();
+		const state = this.current;
+		if (state.kind !== "connecting" || state.connection !== connection) return;
+		this.setState({ kind: "open", connection, attempt: state.attempt, openedAt: this.options.clock.now() });
+		// A `statechange` listener may have called close() or restart().
+		if (connectionOf(this.current) !== connection || this.current.kind !== "open") return;
 		this.settleOpenWaiters();
 		// Buffered (older) messages go out before anything sent from "open" listeners.
 		this.flushQueue();
@@ -515,20 +546,39 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				new WebSocketClientError("CONNECT_FAILED", `WebSocket closed before opening (code ${event.code})`),
 			);
 		}
-		this.handleDisconnect(event, state.kind === "connecting" ? state.attempt : 0);
+		const attempt =
+			state.kind === "connecting" ? state.attempt : state.kind === "open" ? this.attemptAfterOpen(state) : 0;
+		this.handleDisconnect(event, attempt);
 	}
 
 	private handleHeartbeatTimeout(): void {
-		if (this.current.kind !== "open") return;
+		const state = this.current;
+		if (state.kind !== "open") return;
 		this.options.logger.warn?.("[WebSocketClient] heartbeat timeout — reconnecting");
-		this.handleDisconnect(syntheticCloseEvent(1006, "Heartbeat timeout"), 0);
+		this.handleDisconnect(syntheticCloseEvent(1006, "Heartbeat timeout"), this.attemptAfterOpen(state));
+	}
+
+	/** A connection that stayed open long enough starts the backoff over; a quick drop continues it. */
+	private attemptAfterOpen(state: Extract<InternalState, { kind: "open" }>): number {
+		const stable = this.options.clock.now() - state.openedAt >= this.options.resetBackoffAfter;
+		return stable ? 0 : state.attempt;
 	}
 
 	// ── Helpers ───────────────────────────────────────────────────────────────
 
-	private isClosedByClient(): boolean {
+	/** Why sending is pointless right now: closed by the client, or reconnecting has stopped. */
+	private stoppedError(): WebSocketClientError | undefined {
 		const state = this.current;
-		return state.kind === "closing" || (state.kind === "closed" && state.reason === "client");
+		if (state.kind === "closing") return closedByClientError();
+		if (state.kind !== "closed") return undefined;
+		return state.reason === "client" ? closedByClientError() : state.error;
+	}
+
+	/** The socket to write to directly: open, actually OPEN (not CLOSING), and nothing queued ahead. */
+	private writableSocket(): WebSocket | undefined {
+		const state = this.current;
+		if (state.kind !== "open" || this.queue.size > 0) return undefined;
+		return state.connection.socket.readyState === SOCKET_OPEN ? state.connection.socket : undefined;
 	}
 
 	private flushQueue(): void {

@@ -18,7 +18,8 @@ export type ConnectionState =
 export type InternalState =
 	| { kind: "idle" }
 	| { kind: "connecting"; attempt: number; connection: Connection }
-	| { kind: "open"; connection: Connection }
+	/** `attempt` and `openedAt` decide whether a later drop continues the backoff or starts over. */
+	| { kind: "open"; connection: Connection; attempt: number; openedAt: number }
 	| { kind: "waiting"; attempt: number; delay: number; until: number; timer: TimerHandle }
 	| { kind: "closing"; connection: Connection }
 	| { kind: "closed"; reason: ClosedReason; error?: WebSocketClientError };

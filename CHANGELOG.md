@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ⚠️ Breaking changes
 - Requires Node.js 22.12+ (Node 20 is end-of-life; Vitest 5 and lint-staged 17 no longer support it).
+- After the client stops reconnecting (`closed` with reason `exhausted`, `policy` or `fatal`), `send()` returns `false` and `sendAsync()` rejects with the stored `state.error` instead of buffering messages nobody will deliver. `connect()` re-enables sending.
 - `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
 - `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately.
@@ -33,9 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Outgoing message buffer while disconnected (`maxQueueSize`), flushed in order on open.
 - `sendAsync(data, timeout)`.
 - Heartbeat: `heartbeatInterval`, `heartbeatTimeout`, `pingMessage`.
-- `WebSocketImpl`, so the client works in Node.js without a global `WebSocket`. Also `binaryType`, `logger`, `errorPolicy`, `shouldReconnectOnClose`.
+- `WebSocketImpl`, so the client works in Node.js without a global `WebSocket`. It is typed structurally (`WebSocketLike`), so the `ws` class is accepted without a cast. Also `binaryType`, `logger`, `errorPolicy`.
+- `resetBackoffAfter` (default 5000 ms): the reconnect attempt counter only resets once a connection has stayed open that long, so a server that accepts and immediately drops still backs off and eventually exhausts the attempts.
 - `addOnReconnectFailedHandler()`, `shutdown()`, `closePermanently()`, `isConnected()`, `isConnecting()`, `getQueueSize()`.
-- Exported types: `WebSocketClientOptions`, handler types, `WebSocketConstructor`, `Logger`.
+- Exported types: `WebSocketClientOptions`, handler types, `WebSocketConstructor`, `WebSocketLike`, `Logger`.
 
 ### Fixed
 - `restart()` left the client in "restart mode" forever, so a later `close()` reconnected anyway.
@@ -44,10 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `send()` while connecting threw and dropped the message.
 - No feedback when reconnect attempts were exhausted.
 - Type errors under `strict` (`tsc` failed on `getCurrentState()`).
+- Disposing a `ws` socket that was still connecting (`restart()`, or `close()` then `connect()`) crashed Node.js with an unhandled `error` event.
+- `sendAsync()` with `maxQueueSize: 0` rejected with `QUEUE_FULL` even while connected.
+- `send()` wrote to a socket that was already `CLOSING`, silently losing the message; it is now buffered and delivered after the reconnect.
+- A `statechange` listener calling `close()` or `restart()` on `open` left the heartbeat timer running, resolved `connect()` and emitted `open` anyway.
+- `off(type, fn)` did not remove a listener added with `once(type, fn)`.
 - `WebSocketBinaryData` is now `BufferSource | Blob`. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 120 tests (unit tests per module plus behavioural tests through the public API) with a deterministic mock WebSocket.
+- 139 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
 - Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.
@@ -150,6 +157,4 @@ This ensures `yarn` (Berry) is available in zsh shells without a separate global
 
 ## Future Roadmap
 
-- Multiple listeners per event (`addEventListener`-style API)
-- Pluggable serializer / deserializer
 - Optional reconnect on `online` / `visibilitychange` browser events

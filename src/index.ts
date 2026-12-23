@@ -11,7 +11,7 @@ export type {
 	SendAsyncOptions,
 } from "./client";
 export type { Clock, TimerHandle } from "./clock";
-export type { WebSocketConstructor } from "./connection";
+export type { WebSocketConstructor, WebSocketLike } from "./connection";
 export { WebSocketClientError, type WebSocketClientErrorCode } from "./errors";
 export type { Logger, ReconnectPolicy, ResolvedOptions, WebSocketClientOptions } from "./options";
 export type { ClosedReason, ConnectionState } from "./state";
