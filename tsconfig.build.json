@@ -4,9 +4,8 @@
 		"noEmit": false,
 		"declaration": true,
 		"emitDeclarationOnly": true,
-		"rootDir": "./src",
-		"outDir": "./dist/types"
+		"rootDir": "./src"
 	},
 	"include": ["src/**/*"],
-	"exclude": ["src/**/__tests__/**", "src/test-setup.ts", "src/default.ts"]
+	"exclude": ["src/**/__tests__/**", "src/test-setup.ts"]
 }

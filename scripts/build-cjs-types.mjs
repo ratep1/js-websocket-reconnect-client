@@ -1,38 +1,42 @@
-// Generates dist/index.d.cts from dist/index.d.ts.
+// Adds the public types to dist/index.d.cts (written by tsdown).
 //
-// The CommonJS/UMD build exports the class itself (`module.exports = WebSocketClient`), with the
-// runtime helpers as statics (`WebSocketClient.jsonCodec`, …). Its typings therefore use
-// `export = WebSocketClient`, and the public types are exposed through a namespace merged with the
-// class: `WebSocketClient.WebSocketClientOptions`, `WebSocketClient.ConnectionState<…>`, etc.
+// The CommonJS/UMD build exports the class itself (`module.exports = WebSocketClient`), so tsdown
+// emits `export = WebSocketClient`. That form cannot carry named type exports, so this script
+// exposes them through a namespace merged with the class: `WebSocketClient.WebSocketClientOptions`,
+// `WebSocketClient.ConnectionState`, etc. The list of types is taken from the ESM typings, so it
+// stays in sync with src/index.ts.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), "..", "dist");
-const source = readFileSync(resolve(dist, "index.d.ts"), "utf8");
+const esm = readFileSync(resolve(dist, "index.d.ts"), "utf8");
+const cjsPath = resolve(dist, "index.d.cts");
+const cjs = readFileSync(cjsPath, "utf8");
 
-if (!/^export default WebSocketClient;$/m.test(source)) {
-	throw new Error("Unexpected dist/index.d.ts shape — update scripts/build-cjs-types.mjs");
+const fail = (message) => {
+	throw new Error(`${message} — update scripts/build-cjs-types.mjs`);
+};
+
+if (!/^export = WebSocketClient;\s*$/m.test(cjs)) fail("dist/index.d.cts has no `export = WebSocketClient`");
+if (cjs.includes("declare namespace WebSocketClient")) fail("dist/index.d.cts already has the namespace");
+
+// `export { type Foo, type Bar, WebSocketClient as default, … }` in the ESM typings.
+const exportList = esm.match(/^export \{([^}]*)\};?\s*$/m)?.[1] ?? fail("No export list in dist/index.d.ts");
+const names = exportList
+	.split(",")
+	.map((item) => item.trim().match(/^type (\w+)$/)?.[1])
+	.filter(Boolean);
+// Classes exported as values are useful as types too (`catch (e) { e instanceof … }`).
+for (const [, name] of esm.matchAll(/^export declare class (\w+)/gm)) {
+	if (name !== "WebSocketClient") names.push(name);
 }
 
-// Exported types, interfaces and classes (other than the main class) get a namespace alias.
-const declarations = [...source.matchAll(/^export declare (?:type|interface|class) (\w+)(<[^>]*>)?/gm)].map(
-	([, name, generics = ""]) => ({ name, generics }),
-);
-
-let output = source
-	.replace(/^export default WebSocketClient;\s*$/m, "")
-	.replace(/^export \{[^}]*\}\s*$/gm, "")
-	.replace(/^export declare /gm, "declare ");
-
-// Rename the aliased declarations (`Foo` → `_Foo`) so the namespace can re-export them under their
-// public names. Property names that equal a type name (`static readonly WebSocketClientError: …`)
-// are left alone.
-for (const { name } of declarations) {
-	output = output.replace(new RegExp(`\\b${name}\\b(?!\\s*\\??:)`, "g"), `_${name}`);
-}
-
-const aliases = declarations.map(({ name, generics }) => {
+const aliases = names.map((name) => {
+	const header =
+		cjs.match(new RegExp(`^(?:declare )?(?:type|interface|class) ${name}(<[^>]*>)?[\\s={]`, "m")) ??
+		fail(`No declaration for ${name} in dist/index.d.cts`);
+	const generics = header[1] ?? "";
 	const params = generics
 		? `<${generics
 				.slice(1, -1)
@@ -40,9 +44,20 @@ const aliases = declarations.map(({ name, generics }) => {
 				.map((param) => param.trim().split(/\s|=/)[0])
 				.join(", ")}>`
 		: "";
-	return `\texport type ${name}${generics} = _${name}${params};`;
+	// A top-level alias under another name, because inside the namespace `Foo` refers to itself.
+	return {
+		outer: `type __${name}${generics} = ${name}${params};`,
+		inner: `\texport type ${name}${generics} = __${name}${params};`,
+	};
 });
 
-output = `${output.trimEnd()}\n\ndeclare namespace WebSocketClient {\n${aliases.join("\n")}\n}\n\nexport = WebSocketClient;\n`;
-writeFileSync(resolve(dist, "index.d.cts"), output);
-console.log(`dist/index.d.cts written (${declarations.length} types)`);
+const namespace = [
+	...aliases.map((alias) => alias.outer),
+	"declare namespace WebSocketClient {",
+	...aliases.map((alias) => alias.inner),
+	"}",
+	"export = WebSocketClient;",
+	"",
+].join("\n");
+writeFileSync(cjsPath, cjs.replace(/^export = WebSocketClient;\s*$/m, namespace));
+console.log(`dist/index.d.cts: ${names.length} types added to the WebSocketClient namespace`);

@@ -171,7 +171,9 @@ yarn install
 | `yarn typecheck` | Type-check library, tests and examples |
 | `yarn check` / `yarn check:fix` | Biome lint + format check / auto-fix |
 | `yarn format` | Format with Biome |
-| `yarn build` | Build ESM, CJS, UMD and typings into `dist/` |
+| `yarn build` | Build ESM, CJS, UMD and typings into `dist/` (tsdown) |
+| `yarn check:package` | Validate the packed package (publint, are-the-types-wrong) |
+| `yarn size` | Check the bundle size budget (size-limit) |
 | `yarn publish:dry` | All checks plus `npm publish --dry-run` |
 
 See [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release process and [examples/](examples/) for usage examples.

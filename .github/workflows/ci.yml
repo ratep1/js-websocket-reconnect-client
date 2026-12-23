@@ -49,6 +49,12 @@ jobs:
       - name: Build
         run: yarn build
 
+      - name: Package checks (publint, are-the-types-wrong)
+        run: yarn check:package
+
+      - name: Bundle size
+        run: yarn size
+
       - name: Upload coverage to Codecov
         if: matrix.node-version == '24.x' && github.event_name == 'push'
         uses: codecov/codecov-action@v7

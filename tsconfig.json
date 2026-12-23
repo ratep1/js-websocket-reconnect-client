@@ -7,7 +7,7 @@
 		"moduleResolution": "bundler",
 		"types": [],
 
-		/* Emit (declarations are produced by vite-plugin-dts; tsc is only used for type checking) */
+		/* Emit (bundling and declarations are done by tsdown; tsc is only used for type checking) */
 		"noEmit": true,
 
 		/* Interop Constraints */

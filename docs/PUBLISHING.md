@@ -11,7 +11,7 @@
    - `dry_run`: build and `npm publish --dry-run` only
 3. The workflow then:
    - validates the version and checks that it isn't already published or tagged;
-   - runs `yarn prepublishOnly` (Biome, typecheck, tests, build);
+   - runs `yarn prepublishOnly` (Biome, typecheck, tests, build, package checks, bundle size);
    - publishes to npm with provenance;
    - **only then** creates the `vX.Y.Z` tag and the GitHub release;
    - opens a `release/vX.Y.Z` PR with the `package.json` bump. **Merge it** so `main` stays in sync with npm.
@@ -36,7 +36,7 @@ yarn publish:next             # next dist-tag
 
 After a manual publish, tag the commit and push the tag (`git tag -a v0.1.0 -m "Release v0.1.0" && git push origin v0.1.0`), and merge the version bump to `main` via a PR.
 
-`prepublishOnly` runs `clean → check → typecheck → test → build`. The publish scripts run it once explicitly, then call `npm publish --ignore-scripts` so it doesn't run twice.
+`prepublishOnly` runs `clean → check → typecheck → test → build → check:package → size`. The publish scripts run it once explicitly, then call `npm publish --ignore-scripts` so it doesn't run twice.
 
 ## ✅ Post-publish checks
 

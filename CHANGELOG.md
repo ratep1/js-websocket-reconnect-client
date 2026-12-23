@@ -53,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.
 - CI on Node 22/24/26. Codecov upload no longer fails the build when the token is missing.
 - Upgraded all dependencies to their latest majors: TypeScript 7 (native compiler), Vite 8 (Rolldown), Vitest 5, Biome 2.6, lint-staged 17, `@types/node` 26, Yarn 4.19, plus all GitHub Actions (checkout/setup-node v7, codecov v7, action-gh-release v3, create-pull-request v8, sticky-pull-request-comment v4).
-- Type declarations are now built by `tsc` (TS 7) and bundled by API Extractor directly, replacing `vite-plugin-dts`, which cannot run on TypeScript 7. The published typings still work with TypeScript 5.4+.
+- Build moved from Vite library mode + API Extractor to **tsdown** (one config for ESM, CJS, UMD and both `.d.ts`/`.d.cts`). The ESM file is now `dist/index.js` (was `dist/index.esm.js`); use the `exports` map rather than file paths. The published typings still work with TypeScript 5.4+.
+- `yarn check:package` (publint + are-the-types-wrong, all resolution modes green including `node10`) and `yarn size` (size-limit budget) run in CI and before every publish. `rimraf` dropped.
 - `package.json` version synced with npm (it was 0.0.14 while npm had 0.0.15).
 
 ## [0.0.15] - 2025-10-29

@@ -23,7 +23,7 @@ export default defineConfig({
 				"**/*.md",
 				"src/test-setup.ts",
 				"examples/",
-				"vite.config.ts",
+				"tsdown.config.ts",
 				"vitest.config.ts",
 				"biome.json",
 				"tsconfig.json",
