@@ -1,7 +1,7 @@
-import { type Clock, systemClock } from "./clock";
-import type { WebSocketConstructor } from "./connection";
-import { type BackoffStrategy, exponentialBackoff } from "./strategies/backoff";
-import { type Codec, jsonCodec, rawCodec } from "./strategies/codec";
+import { type Clock, systemClock } from "./clock.ts";
+import type { WebSocketConstructor } from "./connection.ts";
+import { type BackoffStrategy, exponentialBackoff } from "./strategies/backoff.ts";
+import { type Codec, jsonCodec, rawCodec } from "./strategies/codec.ts";
 
 export interface Logger {
 	debug?: (...args: unknown[]) => void;

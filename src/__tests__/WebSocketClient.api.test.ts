@@ -1,4 +1,4 @@
-import CjsDefault from "../default";
+import CjsDefault from "../default.ts";
 import WebSocketClient, {
 	type ConnectionState,
 	constantBackoff,
@@ -7,8 +7,8 @@ import WebSocketClient, {
 	WebSocketClientError,
 	type WebSocketClientOptions,
 	type WebSocketConstructor,
-} from "../index";
-import { MockWebSocket } from "./helpers/MockWebSocket";
+} from "../index.ts";
+import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 const URL = "ws://localhost:1234";
 const silentLogger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -46,6 +46,16 @@ describe("exports", () => {
 		expect(WebSocketClient.jsonCodec).toBe(jsonCodec);
 		expect(WebSocketClient.WebSocketClientError).toBe(WebSocketClientError);
 		expect(typeof WebSocketClient.exponentialBackoff).toBe("function");
+	});
+});
+
+describe("WebSocketClientError", () => {
+	it("carries `cause` like a native error: only when given, and not enumerable", () => {
+		const cause = new TypeError("inner");
+		const error = new WebSocketClientError("SERIALIZE", "outer", { cause });
+		expect(error.cause).toBe(cause);
+		expect(Object.keys(error)).not.toContain("cause");
+		expect("cause" in new WebSocketClientError("TIMEOUT", "x")).toBe(false);
 	});
 });
 
@@ -346,5 +356,74 @@ describe("close() signatures", () => {
 		ws.simulateFailure();
 		client.close();
 		expect(client.state).toEqual({ kind: "closed", reason: "client" });
+	});
+});
+
+// The state diagram in README.md.
+describe("state transitions", () => {
+	function record(options: WebSocketClientOptions) {
+		const client = createClient(options);
+		const steps: string[] = [];
+		client.on("statechange", ({ prev, next }) => steps.push(`${prev.kind} > ${next.kind}`));
+		return { client, steps };
+	}
+
+	it("gives up from connecting, not from waiting", async () => {
+		const { client, steps } = record({ backoffBase: 100, reconnectRetryMaxNumber: 1 });
+		(await connectOpen(client)).simulateFailure();
+		vi.advanceTimersByTime(100);
+		MockWebSocket.last.simulateFailure();
+		expect(steps).toEqual([
+			"idle > connecting",
+			"connecting > open",
+			"open > waiting",
+			"waiting > connecting",
+			"connecting > closed",
+		]);
+		expect(client.state).toMatchObject({ kind: "closed", reason: "exhausted" });
+	});
+
+	it("gives up from open when the policy says no", async () => {
+		const { client, steps } = record({ reconnectPolicy: () => false });
+		(await connectOpen(client)).simulateFailure();
+		expect(steps.at(-1)).toBe("open > closed");
+	});
+
+	it("goes straight to closed when the socket cannot be created", () => {
+		const { client, steps } = record({
+			WebSocketImpl: class {
+				constructor() {
+					throw new SyntaxError("bad url");
+				}
+			} as unknown as WebSocketConstructor,
+		});
+		client.connect().catch(() => {});
+		expect(steps).toEqual(["idle > closed"]);
+		expect(client.state).toMatchObject({ kind: "closed", reason: "fatal" });
+	});
+
+	it("restart() and connect() go to connecting from any other state", async () => {
+		const { client, steps } = record({ backoffBase: 100 });
+		await connectOpen(client);
+		client.restart();
+		expect(steps.at(-1)).toBe("open > connecting");
+		MockWebSocket.last.simulateFailure();
+		client.connect().catch(() => {});
+		expect(steps.at(-1)).toBe("waiting > connecting");
+		client.close();
+		client.connect().catch(() => {});
+		expect(steps.at(-1)).toBe("closing > connecting");
+	});
+
+	it("close() passes through closing only when there is a socket", async () => {
+		const waiting = record({ backoffBase: 100 });
+		(await connectOpen(waiting.client)).simulateFailure();
+		waiting.client.close();
+		expect(waiting.steps.at(-1)).toBe("waiting > closed");
+
+		const open = record({});
+		await connectOpen(open.client);
+		open.client.close();
+		expect(open.steps.at(-1)).toBe("open > closing");
 	});
 });

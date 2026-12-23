@@ -1,5 +1,5 @@
-import { constantBackoff, exponentialBackoff } from "../../strategies/backoff";
-import { isWirePayload, jsonCodec, rawCodec } from "../../strategies/codec";
+import { constantBackoff, exponentialBackoff } from "../../strategies/backoff.ts";
+import { isWirePayload, jsonCodec, rawCodec } from "../../strategies/codec.ts";
 
 describe("exponentialBackoff", () => {
 	it("doubles, caps and adds jitter", () => {

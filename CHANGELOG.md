@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] (planned as 0.1.0)
+## 0.1.0 in detail
 
 ### ⚠️ Breaking changes
 - **Default reconnect timing changed.** Delays now grow exponentially (1 s, 2 s, 4 s, … up to 30 s) with 0–300 ms jitter, instead of a fixed `reconnectRetryTimeout` (1 s) between attempts. With the defaults the client now gives up after about 3 minutes instead of about 10 seconds. The attempt counter also resets only after a connection stayed open for `resetBackoffAfter` (5 s), not on every open. To keep the old timing: `{ backoff: constantBackoff(1000, { jitter: 0 }), resetBackoffAfter: 0 }`. The legacy `reconnectRetryTimeout: 0` still disables reconnecting, but prefer `shouldReconnect: false`.
@@ -54,15 +54,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebSocketBinaryData` is now `BufferSource | Blob`, and `SharedArrayBuffer`-backed or detached (transferred) buffers are rejected with `SERIALIZE` instead of throwing. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 167 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
-- `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
-- Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
-- Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.
+- 177 tests with a deterministic mock WebSocket and a real `ws` server, including property-based tests (random sequences of calls and events) and a chaos test (randomly dropped connections). The built package is also tested in Chromium, Firefox and WebKit, and on Node.js, Bun and Deno. Mutation testing runs weekly.
+- The built package is checked before every release: publint, are-the-types-wrong, ES2020 syntax, bundle size, typings for ESM and CommonJS consumers, README examples, and a report of the public API (`docs/api`) that makes API changes visible in review.
+- Releases use release-please: version, changelog, tag and GitHub release come from Conventional Commits, and npm publishing runs in a separate job with provenance and trusted publishing. This replaces the manual version bump and its scripts.
+- The source can be published to JSR as `@ratep1/js-websocket-reconnect-client`, and API docs are generated with TypeDoc.
+- CI: coverage thresholds, unused code (knip), duplicate and vulnerable dependencies, CodeQL, OpenSSF Scorecard, workflow linting, actions pinned to commits, and a bundle size comparison on every PR. Dependabot updates go to `develop`.
+- `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`). Husky runs the local `lint-staged`.
 - Development requires Node.js 22.12+ (`devEngines`, `.nvmrc`), because Vitest 5 and lint-staged 17 no longer support Node 20. The published package itself still supports Node.js 20+ (`engines`), with `WebSocketImpl` from `ws` where there is no global `WebSocket`; CI smoke-tests the built package on Node 20.
 - CI on Node 22/24/26. Codecov upload no longer fails the build when the token is missing.
-- Upgraded all dependencies to their latest majors: TypeScript 7 (native compiler), Vite 8 (Rolldown), Vitest 5, Biome 2.6, lint-staged 17, `@types/node` 26, Yarn 4.19, plus all GitHub Actions (checkout/setup-node v7, codecov v7, action-gh-release v3, create-pull-request v8, sticky-pull-request-comment v4).
+- Upgraded all dependencies to their latest majors: TypeScript 7 (native compiler), Vite 8 (Rolldown), Vitest 5, Biome 2.6, lint-staged 17, `@types/node` 26, Yarn 4.19, plus all GitHub Actions.
 - Build moved from Vite library mode + API Extractor to **tsdown** (one config for ESM, CJS, UMD and both `.d.ts`/`.d.cts`). The ESM file is now `dist/index.js` (was `dist/index.esm.js`); use the `exports` map rather than file paths. The published typings still work with TypeScript 5.4+.
-- `yarn check:package` (publint + are-the-types-wrong, all resolution modes green including `node10`) and `yarn size` (size-limit budget) run in CI and before every publish. `rimraf` dropped.
 - `package.json` version synced with npm (it was 0.0.14 while npm had 0.0.15).
 
 ## [0.0.15] - 2025-10-29

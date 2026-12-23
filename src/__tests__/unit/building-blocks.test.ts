@@ -1,10 +1,10 @@
-import type { Clock } from "../../clock";
-import { Connection, type ConnectionEvents } from "../../connection";
-import { TypedEmitter } from "../../emitter";
-import { Heartbeat } from "../../heartbeat";
-import { HandlerSlot } from "../../legacy";
-import { OutgoingQueue } from "../../queue";
-import { MockWebSocket } from "../helpers/MockWebSocket";
+import type { Clock } from "../../clock.ts";
+import { Connection, type ConnectionEvents } from "../../connection.ts";
+import { TypedEmitter } from "../../emitter.ts";
+import { Heartbeat } from "../../heartbeat.ts";
+import { HandlerSlot } from "../../legacy.ts";
+import { OutgoingQueue } from "../../queue.ts";
+import { MockWebSocket } from "../helpers/MockWebSocket.ts";
 
 /** Manual clock: time only moves through `advance()`. */
 function manualClock() {

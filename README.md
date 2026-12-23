@@ -49,6 +49,8 @@ The package supports Node.js 20+. Node.js only has a global `WebSocket` from ver
 
 ```typescript
 import WebSocket from "ws";
+import WebSocketClient from "js-websocket-reconnect-client";
+
 const client = new WebSocketClient("ws://localhost:8080", undefined, { WebSocketImpl: WebSocket });
 ```
 
@@ -59,15 +61,19 @@ CommonJS returns the class itself: `const WebSocketClient = require("js-websocke
 The client is an explicit state machine. `client.state` and the `statechange` event expose it:
 
 ```
-idle ──connect()──▶ connecting ──open──▶ open
-                      ▲   │                │ connection lost / heartbeat timeout
-                      │   └──failed──┐     ▼
-                      └──timer──── waiting (backoff)
-any ──close()──▶ closing ──▶ closed { reason: "client" }
-waiting ──no more attempts / policy says no / fatal error──▶ closed { reason: "exhausted" | "policy" | "fatal" }
+idle / waiting / closing / closed ──connect()──▶ connecting ──opened──▶ open
+any ──restart()──▶ connecting
+connecting / open ──connection lost, heartbeat timeout──▶ waiting (backoff) ──timer──▶ connecting
+connecting / open ──lost, but no more attempts / policy says no──▶ closed { reason: "exhausted" | "policy" }
+any ──a new socket cannot be created──▶ closed { reason: "fatal" }
+
+connecting / open ──close()──▶ closing ──▶ closed { reason: "client" }
+idle / waiting ──close()──▶ closed { reason: "client" }
 ```
 
 Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
+
+A `reconnectPolicy` or `backoff` that throws also ends in `closed` with the reason `fatal`.
 
 The pieces are small and replaceable:
 
@@ -81,7 +87,7 @@ The pieces are small and replaceable:
 
 ## 🔧 Configuration
 
-```typescript
+```text
 new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>)
 ```
 
@@ -144,6 +150,8 @@ Any number of listeners can subscribe. A listener that throws is logged and does
 Every rejection is a `WebSocketClientError` with a `code`: `ABORTED`, `CLOSED_BY_CLIENT`, `CONNECT_FAILED`, `INVALID_SOCKET`, `NO_IMPLEMENTATION`, `QUEUE_FULL`, `RECONNECT_EXHAUSTED`, `RECONNECT_REJECTED`, `SEND_FAILED` (the open socket refused the payload), `SERIALIZE` or `TIMEOUT`.
 
 ```typescript
+import { WebSocketClientError } from "js-websocket-reconnect-client";
+
 try {
 	await client.sendAsync(message, { timeout: 2000 });
 } catch (error) {
@@ -169,11 +177,14 @@ yarn install
 | Script | Description |
 |---|---|
 | `yarn test` / `yarn test:watch` / `yarn test:coverage` | Run the Vitest suite |
+| `yarn test:browser` / `yarn test:runtime` / `yarn test:mutation` | Real browsers, Node.js/Bun/Deno, mutation testing |
 | `yarn typecheck` | Type-check library, tests and examples |
 | `yarn check` / `yarn check:fix` | Biome lint + format check / auto-fix |
 | `yarn format` | Format with Biome |
 | `yarn build` | Build ESM, CJS, UMD and typings into `dist/` (tsdown) |
-| `yarn check:package` | Validate the packed package (publint, are-the-types-wrong) |
+| `yarn check:package` | Validate the built package (publint, are-the-types-wrong, ES2020 syntax, API report, typings, README examples) |
+| `yarn api:update` | Update the public API report after an API change |
+| `yarn run docs` | Generate the API docs into `temp/docs` |
 | `yarn size` | Check the bundle size budget (size-limit) |
 | `yarn publish:dry` | All checks plus `npm publish --dry-run` |
 
@@ -181,9 +192,7 @@ See [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release process and [exampl
 
 ## 🤝 Contributing
 
-1. Fork the repository and create a branch (`git switch -c feature/amazing-feature`)
-2. Make sure `yarn check && yarn typecheck && yarn test` pass
-3. Open a pull request against `main`
+Pull requests go to `develop`. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## 📄 License
 

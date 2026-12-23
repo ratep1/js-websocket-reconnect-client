@@ -1,14 +1,14 @@
-import { Connection, type ConnectionEvents } from "./connection";
-import { BINARY_TYPES, STATES } from "./constants";
-import { TypedEmitter } from "./emitter";
-import { toError, WebSocketClientError } from "./errors";
-import { Heartbeat } from "./heartbeat";
-import { HandlerSlot } from "./legacy";
-import { type ResolvedOptions, resolveOptions, type WebSocketClientOptions } from "./options";
-import { OutgoingQueue } from "./queue";
-import { type ConnectionState, connectionOf, type InternalState, toPublicState } from "./state";
-import { constantBackoff, exponentialBackoff } from "./strategies/backoff";
-import { jsonCodec, type OutgoingPayload, rawCodec, snapshotPayload } from "./strategies/codec";
+import { Connection, type ConnectionEvents } from "./connection.ts";
+import { BINARY_TYPES, STATES } from "./constants.ts";
+import { TypedEmitter } from "./emitter.ts";
+import { toError, WebSocketClientError } from "./errors.ts";
+import { Heartbeat } from "./heartbeat.ts";
+import { HandlerSlot } from "./legacy.ts";
+import { type ResolvedOptions, resolveOptions, type WebSocketClientOptions } from "./options.ts";
+import { OutgoingQueue } from "./queue.ts";
+import { type ConnectionState, connectionOf, type InternalState, toPublicState } from "./state.ts";
+import { constantBackoff, exponentialBackoff } from "./strategies/backoff.ts";
+import { jsonCodec, type OutgoingPayload, rawCodec, snapshotPayload } from "./strategies/codec.ts";
 
 export type EventHandler = (event: Event) => void;
 // biome-ignore lint/suspicious/noExplicitAny: legacy handler signature; use `client.on("message")` for typed data.
@@ -375,19 +375,19 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	}
 
 	/** @deprecated Use `on("open", …)`. Replaces the previously set handler. */
-	addOnOpenHandler = (handler?: EventHandler) => {
+	addOnOpenHandler = (handler?: EventHandler): void => {
 		if (handler) this.onOpen = handler;
 	};
 	/** @deprecated Use `on("message", …)`. Replaces the previously set handler. */
-	addOnMessageHandler = (handler?: MessageHandler) => {
+	addOnMessageHandler = (handler?: MessageHandler): void => {
 		if (handler) this.onMessage = handler;
 	};
 	/** @deprecated Use `on("close", …)`. Replaces the previously set handler. */
-	addOnCloseHandler = (handler?: CloseHandler) => {
+	addOnCloseHandler = (handler?: CloseHandler): void => {
 		if (handler) this.onClose = handler;
 	};
 	/** @deprecated Use `on("error", …)`. Replaces the previously set handler. */
-	addOnErrorHandler = (handler?: ErrorHandler) => {
+	addOnErrorHandler = (handler?: ErrorHandler): void => {
 		if (handler) this.onError = handler;
 	};
 

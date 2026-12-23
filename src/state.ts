@@ -1,6 +1,6 @@
-import type { TimerHandle } from "./clock";
-import type { Connection } from "./connection";
-import type { WebSocketClientError } from "./errors";
+import type { TimerHandle } from "./clock.ts";
+import type { Connection } from "./connection.ts";
+import type { WebSocketClientError } from "./errors.ts";
 
 /** Why the client stopped: `close()`, reconnect not allowed, attempts exhausted, or an unrecoverable error. */
 export type ClosedReason = "client" | "policy" | "exhausted" | "fatal";

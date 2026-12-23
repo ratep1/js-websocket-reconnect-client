@@ -1,4 +1,4 @@
-import type { Clock, TimerHandle } from "./clock";
+import type { Clock, TimerHandle } from "./clock.ts";
 
 export interface HeartbeatOptions {
 	/** Ping interval in ms; `0` disables pings. */

@@ -1,0 +1,57 @@
+{
+	"$schema": "https://developer.microsoft.com/json-schemas/api-extractor/v7/api-extractor.schema.json",
+	"projectFolder": ".",
+	"newlineKind": "lf",
+	"mainEntryPointFilePath": "<projectFolder>/dist/index.d.ts",
+	"compiler": {
+		"overrideTsconfig": {
+			"compilerOptions": {
+				"target": "ES2020",
+				"lib": ["ES2020", "DOM"],
+				"module": "ESNext",
+				"moduleResolution": "bundler",
+				"types": [],
+				"strict": true
+			},
+			"files": ["dist/index.d.ts"]
+		}
+	},
+	"apiReport": {
+		"enabled": true,
+		"reportFileName": "<unscopedPackageName>.api.md",
+		"reportFolder": "<projectFolder>/docs/api/",
+		"reportTempFolder": "<projectFolder>/temp/"
+	},
+	"docModel": {
+		"enabled": false
+	},
+	"dtsRollup": {
+		"enabled": false
+	},
+	"tsdocMetadata": {
+		"enabled": false
+	},
+	"messages": {
+		"compilerMessageReporting": {
+			"default": {
+				"logLevel": "warning"
+			}
+		},
+		"extractorMessageReporting": {
+			"default": {
+				"logLevel": "warning"
+			},
+			"ae-missing-release-tag": {
+				"logLevel": "none"
+			},
+			"ae-undocumented": {
+				"logLevel": "none"
+			}
+		},
+		"tsdocMessageReporting": {
+			"default": {
+				"logLevel": "none"
+			}
+		}
+	}
+}

@@ -1,5 +1,5 @@
-import WebSocketClient, { type WebSocketClientOptions, type WebSocketConstructor } from "../index";
-import { MockWebSocket } from "./helpers/MockWebSocket";
+import WebSocketClient, { type WebSocketClientOptions, type WebSocketConstructor } from "../index.ts";
+import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 const URL = "ws://localhost:1234";
 const silentLogger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };

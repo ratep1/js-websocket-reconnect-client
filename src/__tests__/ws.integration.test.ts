@@ -2,7 +2,7 @@
 // semantics, the package's own types).
 import type { AddressInfo } from "node:net";
 import WebSocket, { WebSocketServer } from "ws";
-import WebSocketClient, { type WebSocketConstructor } from "../index";
+import WebSocketClient, { type WebSocketConstructor } from "../index.ts";
 
 const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
