@@ -14,6 +14,20 @@ function isShared(data: unknown): boolean {
 	return data instanceof SharedArrayBuffer || (ArrayBuffer.isView(data) && data.buffer instanceof SharedArrayBuffer);
 }
 
+/** A transferred (detached) buffer has no bytes and throws on any copy. */
+function isDetached(data: unknown): boolean {
+	const buffer = data instanceof ArrayBuffer ? data : ArrayBuffer.isView(data) ? data.buffer : undefined;
+	if (!(buffer instanceof ArrayBuffer)) return false;
+	const flag = (buffer as { detached?: boolean }).detached;
+	if (typeof flag === "boolean") return flag;
+	try {
+		buffer.slice(0, 0);
+		return false;
+	} catch {
+		return true;
+	}
+}
+
 export function isWirePayload(data: unknown): data is OutgoingPayload {
 	return (
 		typeof data === "string" ||
@@ -37,6 +51,7 @@ export function snapshotPayload(payload: OutgoingPayload): OutgoingPayload {
 
 function encodeDefault(data: unknown): OutgoingPayload {
 	if (isShared(data)) throw new TypeError("SharedArrayBuffer-backed data cannot be sent over a WebSocket");
+	if (isDetached(data)) throw new TypeError("A detached (transferred) ArrayBuffer cannot be sent");
 	if (isWirePayload(data)) return data;
 	const json = JSON.stringify(data);
 	if (json === undefined) throw new TypeError(`Cannot serialize value of type ${typeof data}`);

@@ -272,7 +272,14 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				return false;
 			}
 		}
-		if (!this.queue.push(snapshotPayload(payload))) {
+		let buffered: OutgoingPayload;
+		try {
+			buffered = this.snapshot(payload);
+		} catch (error) {
+			this.options.logger.error?.("[WebSocketClient] send() could not buffer the message:", toError(error).message);
+			return false;
+		}
+		if (!this.queue.push(buffered)) {
 			this.options.logger.warn?.("[WebSocketClient] outgoing queue full — message dropped");
 			return false;
 		}
@@ -313,7 +320,13 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				this.options.logger.error?.("[WebSocketClient] sendAsync() failed, buffering:", error);
 			}
 		}
-		const sent = this.queue.pushAwaitable(snapshotPayload(payload), { timeout, signal });
+		let buffered: OutgoingPayload;
+		try {
+			buffered = this.snapshot(payload);
+		} catch (error) {
+			return Promise.reject(error);
+		}
+		const sent = this.queue.pushAwaitable(buffered, { timeout, signal });
 		this.flushQueue();
 		return sent;
 	}
@@ -597,6 +610,15 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	private encode(data: Out): OutgoingPayload {
 		try {
 			return this.options.codec.encode(data);
+		} catch (error) {
+			throw new WebSocketClientError("SERIALIZE", toError(error).message, { cause: error });
+		}
+	}
+
+	/** Copy for the queue (see `snapshotPayload`); a payload that cannot be copied is a `SERIALIZE` error. */
+	private snapshot(payload: OutgoingPayload): OutgoingPayload {
+		try {
+			return snapshotPayload(payload);
 		} catch (error) {
 			throw new WebSocketClientError("SERIALIZE", toError(error).message, { cause: error });
 		}

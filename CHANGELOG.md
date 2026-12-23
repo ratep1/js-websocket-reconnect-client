@@ -50,10 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `send()` wrote to a socket that was already `CLOSING`, silently losing the message; it is now buffered and delivered after the reconnect.
 - A `statechange` listener calling `close()` or `restart()` on `open` left the heartbeat timer running, resolved `connect()` and emitted `open` anyway.
 - `off(type, fn)` did not remove a listener added with `once(type, fn)`.
-- `WebSocketBinaryData` is now `BufferSource | Blob`, and `SharedArrayBuffer`-backed data is rejected with `SERIALIZE`. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
+- `WebSocketBinaryData` is now `BufferSource | Blob`, and `SharedArrayBuffer`-backed or detached (transferred) buffers are rejected with `SERIALIZE` instead of throwing. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 156 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
+- 159 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
 - Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.

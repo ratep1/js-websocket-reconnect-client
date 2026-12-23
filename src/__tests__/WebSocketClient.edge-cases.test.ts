@@ -105,6 +105,39 @@ describe("a payload the socket refuses", () => {
 	});
 });
 
+describe("detached (transferred) buffers", () => {
+	function detached() {
+		const ab = new ArrayBuffer(8);
+		structuredClone(ab, { transfer: [ab] });
+		return ab;
+	}
+
+	it.each([
+		["ArrayBuffer", () => detached()],
+		[
+			"typed array",
+			() => {
+				const view = new Uint8Array(8); // created first, then its buffer is transferred
+				structuredClone(view.buffer, { transfer: [view.buffer] });
+				return view;
+			},
+		],
+	])("%s: send() returns false and sendAsync() rejects SERIALIZE while offline", async (_name, make) => {
+		const client = createClient();
+		expect(client.send(make())).toBe(false);
+		const result = client.sendAsync(make());
+		expect(result).toBeInstanceOf(Promise);
+		await expect(result).rejects.toMatchObject({ code: "SERIALIZE" });
+		expect(client.getQueueSize()).toBe(0);
+	});
+
+	it("a custom codec returning one does not throw out of send()/sendAsync()", async () => {
+		const client = createClient<unknown, unknown>({ codec: { encode: () => detached(), decode: (d) => d } });
+		expect(client.send("x")).toBe(false);
+		await expect(client.sendAsync("x")).rejects.toMatchObject({ code: "SERIALIZE" });
+	});
+});
+
 describe("binary messages buffered while offline", () => {
 	it("are copied, so reusing the buffer does not change what is sent", async () => {
 		const client = createClient();
