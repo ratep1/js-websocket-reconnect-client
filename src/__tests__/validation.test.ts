@@ -70,9 +70,22 @@ describe("option validation", () => {
 	});
 
 	it("rejects options that are not an object", () => {
-		for (const options of [null, "x"]) {
-			expect(() => new WebSocketClient("ws://x", undefined, options as never)).toThrow(WebSocketClientError);
-		}
+		expect(() => new WebSocketClient("ws://x", undefined, "x" as never)).toThrow(
+			invalid('options must be of type object, got "x"'),
+		);
+	});
+
+	it("accepts null for no options", () => {
+		expect(new WebSocketClient("ws://x", undefined, null as never).options.maxQueueSize).toBe(100);
+	});
+
+	it.each([null, "", undefined])("protocols %j opens the socket without a subprotocol", (protocols) => {
+		const client = new WebSocketClient("ws://x", protocols as never, {
+			WebSocketImpl: MockWebSocket as unknown as WebSocketConstructor,
+		});
+		client.connect().catch(() => {});
+		expect(MockWebSocket.last.protocols).toBeUndefined();
+		expect("protocols" in client).toBe(false);
 	});
 
 	it("treats undefined as not given, accepts valid values and ignores unknown keys", () => {

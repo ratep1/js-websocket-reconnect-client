@@ -96,8 +96,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 	constructor(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>) {
 		this.url = url;
-		if (protocols !== undefined) this.protocols = protocols;
-		this.options = resolveOptions(options);
+		// `null` and `""` are placeholders for "none" in plain JavaScript, as in 0.0.15.
+		if (protocols) this.protocols = protocols;
+		this.options = resolveOptions(options ?? {});
 
 		const { clock, logger, maxQueueSize, heartbeatInterval, heartbeatTimeout, pingMessage } = this.options;
 		this.emitter = new TypedEmitter((error, type) =>
