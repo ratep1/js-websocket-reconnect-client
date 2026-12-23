@@ -21,6 +21,10 @@ export interface ClientEvents<In = unknown> {
         data: In;
         event: MessageEvent;
     };
+    messageerror: {
+        error: WebSocketClientError;
+        event: MessageEvent;
+    };
     // (undocumented)
     open: Event;
     // (undocumented)
@@ -61,7 +65,6 @@ export type CloseHandler = (event: CloseEvent) => void;
 
 // @public
 export interface Codec<In = unknown, Out = unknown> {
-    // (undocumented)
     decode(data: unknown): In;
     encode(data: Out): OutgoingPayload;
 }
@@ -196,11 +199,42 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
     WebSocketImpl: WebSocketConstructor | undefined;
 }
 
+// @public
+export function schemaCodec<In, Out = unknown>(schema: StandardSchema<In>, codec?: Codec<unknown, Out>): Codec<In, Out>;
+
 // @public (undocumented)
 export interface SendAsyncOptions {
     signal?: AbortSignal;
     timeout?: number;
 }
+
+// @public
+export interface StandardSchema<Output = unknown> {
+    // (undocumented)
+    readonly "~standard": {
+        readonly version: 1;
+        readonly vendor: string;
+        readonly validate: (value: unknown) => StandardSchemaResult<Output> | Promise<StandardSchemaResult<Output>>;
+    };
+}
+
+// @public (undocumented)
+export interface StandardSchemaIssue {
+    // (undocumented)
+    readonly message: string;
+    // (undocumented)
+    readonly path?: ReadonlyArray<PropertyKey | {
+        readonly key: PropertyKey;
+    }> | undefined;
+}
+
+// @public (undocumented)
+export type StandardSchemaResult<Output> = {
+    readonly value: Output;
+    readonly issues?: undefined;
+} | {
+    readonly issues: ReadonlyArray<StandardSchemaIssue>;
+};
 
 // @public (undocumented)
 export type TimerHandle = unknown;
@@ -301,7 +335,7 @@ export class WebSocketClientError extends Error {
 }
 
 // @public (undocumented)
-export type WebSocketClientErrorCode = "ABORTED" | "CLOSED_BY_CLIENT" | "CONNECT_FAILED" | "INVALID_SOCKET" | "NO_IMPLEMENTATION" | "QUEUE_FULL" | "RECONNECT_EXHAUSTED" | "RECONNECT_REJECTED" | "SEND_FAILED" | "SERIALIZE" | "TIMEOUT";
+export type WebSocketClientErrorCode = "ABORTED" | "CLOSED_BY_CLIENT" | "CONNECT_FAILED" | "DECODE" | "INVALID_OPTIONS" | "INVALID_SOCKET" | "NO_IMPLEMENTATION" | "QUEUE_FULL" | "RECONNECT_EXHAUSTED" | "RECONNECT_REJECTED" | "SEND_FAILED" | "SERIALIZE" | "TIMEOUT";
 
 // @public (undocumented)
 export interface WebSocketClientOptions<In = unknown, Out = unknown> {

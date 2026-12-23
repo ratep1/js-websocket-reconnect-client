@@ -22,5 +22,11 @@ export {
 	exponentialBackoff,
 } from "./strategies/backoff.ts";
 export { type Codec, jsonCodec, type OutgoingPayload, rawCodec, type WebSocketBinaryData } from "./strategies/codec.ts";
+export {
+	type StandardSchema,
+	type StandardSchemaIssue,
+	type StandardSchemaResult,
+	schemaCodec,
+} from "./strategies/schema.ts";
 export { WebSocketClient };
 export default WebSocketClient;

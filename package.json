@@ -55,7 +55,7 @@
 		"check:package": "publint --strict && attw --pack . && yarn check:syntax && yarn api:check && yarn test:dist && yarn test:types && yarn test:readme",
 		"size": "size-limit",
 		"test:types": "tsc -p test/types && tsc -p test/browser",
-		"test:dist": "node scripts/smoke-dist.mjs",
+		"test:dist": "node scripts/smoke-dist.mjs && node scripts/check-treeshake.mjs",
 		"test:readme": "node scripts/check-readme.mjs",
 		"check:syntax": "es-check es2020 dist/index.cjs dist/index.umd.js && es-check es2020 --module dist/index.js",
 		"api:check": "api-extractor run",
@@ -92,7 +92,8 @@
 		"typescript": "^7.1.2",
 		"vite": "^8.4.5",
 		"vitest": "^5.1.2",
-		"ws": "^8.23.4"
+		"ws": "^8.23.4",
+		"zod": "^4.6.7"
 	},
 	"engines": {
 		"node": ">=20.0.0"
@@ -119,14 +120,20 @@
 			"limit": "5.5 kB"
 		},
 		{
+			"name": "ESM with schemaCodec",
+			"path": "dist/index.js",
+			"import": "{ WebSocketClient, schemaCodec }",
+			"limit": "5.8 kB"
+		},
+		{
 			"name": "CJS",
 			"path": "dist/index.cjs",
-			"limit": "5.5 kB"
+			"limit": "5.8 kB"
 		},
 		{
 			"name": "UMD",
 			"path": "dist/index.umd.js",
-			"limit": "5.5 kB"
+			"limit": "5.8 kB"
 		}
 	],
 	"bugs": {

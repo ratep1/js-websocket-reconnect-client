@@ -73,7 +73,7 @@ idle / waiting ──close()──▶ closed { reason: "client" }
 
 Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
 
-A `reconnectPolicy` or `backoff` that throws also ends in `closed` with the reason `fatal`.
+A `reconnectPolicy` or `backoff` that throws, or a `delay()` that returns neither `null` nor a number >= 0, also ends in `closed` with the reason `fatal`.
 
 The pieces are small and replaceable:
 
@@ -81,7 +81,7 @@ The pieces are small and replaceable:
 |---|---|---|
 | Reconnect delay | `exponentialBackoff()` | `backoff: constantBackoff(2000)` or any `{ delay(attempt) => ms \| null }` |
 | Whether to reconnect | always | `reconnectPolicy: (event, attempt) => boolean` |
-| Message format | `jsonCodec()` | `rawCodec()` or any `{ encode, decode }` |
+| Message format | `jsonCodec()` | `schemaCodec(schema)`, `rawCodec()` or any `{ encode, decode }` |
 | Timers | global timers | `clock` (for tests or special runtimes) |
 | WebSocket | global `WebSocket` | `WebSocketImpl` |
 
@@ -96,8 +96,8 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `shouldReconnect` | `true` | Reconnect automatically when the connection is lost. |
 | `backoff` | `exponentialBackoff(...)` | Reconnect delay strategy: `delay(attempt)` returns ms, or `null` to give up. |
 | `reconnectPolicy` | – | `(event, attempt) => boolean`. Return `false` to stop reconnecting, e.g. `(e) => e.code < 4000`. |
-| `codec` | `jsonCodec()` | `{ encode(data): string \| binary, decode(raw): In }`. |
-| `backoffBase` / `backoffMax` / `backoffJitter` / `reconnectRetryMaxNumber` | `1000` / `30000` / `300` / `10` | Shorthands for the default `exponentialBackoff`. `0` attempts means unlimited. Ignored when `backoff` is set. |
+| `codec` | `jsonCodec()` | `{ encode(data): string \| binary, decode(raw): In }`. See [Message validation](#message-validation). |
+| `backoffBase` / `backoffMax` / `backoffJitter` / `reconnectRetryMaxNumber` | `1000` / `30000` / `300` / `10` | Shorthands for the default `exponentialBackoff`. A `backoffBase` above 30000 raises the default `backoffMax` to the same value. `0` attempts means unlimited. Ignored when `backoff` is set. |
 | `parsedMessage` | `true` | Shorthand: `false` selects `rawCodec()`. |
 | `maxQueueSize` | `100` | Messages buffered while disconnected; `0` disables buffering (sending while connected still works). |
 | `resetBackoffAfter` | `5000` | ms a connection must stay open before the attempt counter resets. A quick accept-then-drop keeps backing off. `0` resets on every open. |
@@ -110,6 +110,29 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `logger` / `debug` | `console` / `false` | Warnings and errors, plus lifecycle logs when `debug` is on. |
 | `reconnectRetryTimeout` | – | **Deprecated** alias for `backoffBase`; `0` disables reconnecting. |
 
+Options are checked in the constructor, which throws a `WebSocketClientError` with the code `INVALID_OPTIONS` for a wrong type or range, for example `heartbeatInterval must be a number from 0 to 2147483647, got "5000"`. Convert values from environment variables first. `exponentialBackoff()` and `constantBackoff()` check their arguments the same way. `undefined` means the default.
+
+### Message validation
+
+`In` alone is only a promise to the compiler. `jsonCodec()` does not check what arrives, and delivers text that is not valid JSON as a plain string. To check every incoming message, pass a [Standard Schema](https://standardschema.dev) from zod, valibot, arktype or another library:
+
+```typescript
+import { schemaCodec, WebSocketClient } from "js-websocket-reconnect-client";
+import { z } from "zod";
+
+const ChatMessage = z.object({ type: z.literal("chat"), text: z.string() });
+const chat = new WebSocketClient("wss://example.com", undefined, { codec: schemaCodec(ChatMessage) });
+
+chat.on("message", ({ data }) => console.log(data.text)); // typed and checked
+chat.on("messageerror", ({ error }) => console.warn(error.message, error.cause)); // cause: the schema's issues
+```
+
+- Only incoming messages are checked. Outgoing ones come from your own code, and `Out` covers them at compile time.
+- `message` delivers the schema's output, with defaults and transforms applied.
+- The schema must be synchronous. An asynchronous one rejects every message.
+- `schemaCodec(schema, codec)` wraps another codec instead of `jsonCodec()`.
+- The package does not depend on any schema library, and bundlers leave `schemaCodec` out when it is not used. In CommonJS and UMD it is `WebSocketClient.schemaCodec`.
+
 ## 📚 API
 
 ### Events: `on(type, listener)` returns an unsubscribe function; `once()` and `off()` also exist
@@ -118,6 +141,7 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 |---|---|
 | `open` | `Event` |
 | `message` | `{ data: In, event: MessageEvent }` |
+| `messageerror` | `{ error: WebSocketClientError, event: MessageEvent }`: the codec rejected an incoming message (code `DECODE`). The message is dropped and the connection stays open. Logged if nobody listens. |
 | `close` | `CloseEvent`. Synthetic when the socket is replaced before its own close event: `{ code: 1000, reason: "Client restart" }` for `restart()`, `{ code: 1006, reason: "Heartbeat timeout" }` for a heartbeat timeout, and the code and reason given to `close()` (default 1000) when `connect()` or `restart()` replaces a socket that is still closing. Synthetic events have no `target`. |
 | `error` | `Event` |
 | `statechange` | `{ prev: ConnectionState, next: ConnectionState }` |
@@ -147,7 +171,7 @@ Any number of listeners can subscribe. A listener that throws is logged and does
 
 ### Errors
 
-Every rejection is a `WebSocketClientError` with a `code`: `ABORTED`, `CLOSED_BY_CLIENT`, `CONNECT_FAILED`, `INVALID_SOCKET`, `NO_IMPLEMENTATION`, `QUEUE_FULL`, `RECONNECT_EXHAUSTED`, `RECONNECT_REJECTED`, `SEND_FAILED` (the open socket refused the payload), `SERIALIZE` or `TIMEOUT`.
+Every error is a `WebSocketClientError` with a `code`: `ABORTED`, `CLOSED_BY_CLIENT`, `CONNECT_FAILED`, `DECODE` (only in `messageerror`), `INVALID_OPTIONS` (only thrown, by the constructor and the backoff functions), `INVALID_SOCKET`, `NO_IMPLEMENTATION`, `QUEUE_FULL`, `RECONNECT_EXHAUSTED`, `RECONNECT_REJECTED`, `SEND_FAILED` (the open socket refused the payload), `SERIALIZE` or `TIMEOUT`.
 
 ```typescript
 import { WebSocketClientError } from "js-websocket-reconnect-client";

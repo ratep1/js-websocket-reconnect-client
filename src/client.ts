@@ -9,6 +9,7 @@ import { OutgoingQueue } from "./queue.ts";
 import { type ConnectionState, connectionOf, type InternalState, toPublicState } from "./state.ts";
 import { constantBackoff, exponentialBackoff } from "./strategies/backoff.ts";
 import { jsonCodec, type OutgoingPayload, rawCodec, snapshotPayload } from "./strategies/codec.ts";
+import { checkNumber, MAX_DELAY } from "./validate.ts";
 
 export type EventHandler = (event: Event) => void;
 // biome-ignore lint/suspicious/noExplicitAny: legacy handler signature; use `client.on("message")` for typed data.
@@ -19,6 +20,8 @@ export type ErrorHandler = (event: Event) => void;
 export interface ClientEvents<In = unknown> {
 	open: Event;
 	message: { data: In; event: MessageEvent };
+	/** An incoming message the codec rejected (code `DECODE`). It is dropped; the connection stays open. */
+	messageerror: { error: WebSocketClientError; event: MessageEvent };
 	close: CloseEvent;
 	error: Event;
 	statechange: { prev: ConnectionState; next: ConnectionState };
@@ -493,10 +496,14 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		try {
 			allowed = shouldReconnect && reconnectPolicy(event, next);
 			if (allowed) delay = backoff.delay(next);
+			if (delay !== null) {
+				checkNumber("backoff.delay()", delay);
+				delay = Math.min(delay, MAX_DELAY);
+			}
 		} catch (error) {
 			callbackError = new WebSocketClientError(
 				"RECONNECT_REJECTED",
-				`reconnectPolicy or backoff threw: ${toError(error).message}`,
+				`reconnectPolicy or backoff failed: ${toError(error).message}`,
 				{ cause: error },
 			);
 		}
@@ -570,8 +577,13 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		let data: In;
 		try {
 			data = this.options.codec.decode(event.data);
-		} catch (error) {
-			this.options.logger.error?.("[WebSocketClient] failed to decode message:", error);
+		} catch (cause) {
+			const error =
+				cause instanceof WebSocketClientError && cause.code === "DECODE"
+					? cause
+					: new WebSocketClientError("DECODE", `Failed to decode message: ${toError(cause).message}`, { cause });
+			if (this.emitter.listenerCount("messageerror")) this.emitter.emit("messageerror", { error, event });
+			else this.options.logger.error?.("[WebSocketClient] failed to decode message:", error);
 			return;
 		}
 		this.emitter.emit("message", { data, event });

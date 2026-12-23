@@ -3624,6 +3624,7 @@ __metadata:
     vite: "npm:^8.4.5"
     vitest: "npm:^5.1.2"
     ws: "npm:^8.23.4"
+    zod: "npm:^4.6.7"
   languageName: unknown
   linkType: soft
 
@@ -5744,7 +5745,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zod@npm:^4.1.12, zod@npm:^4.2.0":
+"zod@npm:^4.1.12, zod@npm:^4.2.0, zod@npm:^4.6.7":
   version: 4.6.7
   resolution: "zod@npm:4.6.7"
   checksum: 10c0/4ce2eb14034317b7254e347ca37b5ad591cf8333147030cf05b9b5d31692d45073f7f2747aa50cf8c6b29012194d2b22978cecc89969cf34a0d18e89d0ee7d7b

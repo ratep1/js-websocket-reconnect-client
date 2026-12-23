@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const esm = readFileSync(resolve(dist, "index.d.ts"), "utf8");
 const cjsPath = resolve(dist, "index.d.cts");
-const cjs = readFileSync(cjsPath, "utf8");
+let cjs = readFileSync(cjsPath, "utf8");
 
 const fail = (message) => {
 	throw new Error(`${message} — update scripts/build-cjs-types.mjs`);
@@ -20,6 +20,13 @@ const fail = (message) => {
 
 if (!/^export = WebSocketClient;\s*$/m.test(cjs)) fail("dist/index.d.cts has no `export = WebSocketClient`");
 if (cjs.includes("declare namespace WebSocketClient")) fail("dist/index.d.cts already has the namespace");
+
+// src/default.ts adds `schemaCodec` to the class at runtime, which tsdown cannot see: copy its
+// declarations (the last ones before the export list) from the ESM typings.
+const schemaTypes =
+	esm.match(/^interface StandardSchemaIssue [\s\S]*^export declare function schemaCodec<.*;$/m)?.[0] ??
+	fail("No schemaCodec declarations in dist/index.d.ts");
+cjs = cjs.replace(/^export = /m, () => `${schemaTypes.replace(/^export declare/gm, "declare")}\nexport = `);
 
 // `export { type Foo, type Bar, WebSocketClient as default, … }` in the ESM typings.
 const exportList = esm.match(/^export \{([^}]*)\};?\s*$/m)?.[1] ?? fail("No export list in dist/index.d.ts");
@@ -53,11 +60,16 @@ const aliases = names.map((name) => {
 
 const namespace = [
 	...aliases.map((alias) => alias.outer),
+	"declare const __schemaCodec: typeof schemaCodec;",
 	"declare namespace WebSocketClient {",
 	...aliases.map((alias) => alias.inner),
+	"\texport const schemaCodec: typeof __schemaCodec;",
 	"}",
 	"export = WebSocketClient;",
 	"",
 ].join("\n");
-writeFileSync(cjsPath, cjs.replace(/^export = WebSocketClient;\s*$/m, namespace));
+writeFileSync(
+	cjsPath,
+	cjs.replace(/^export = WebSocketClient;\s*$/m, () => namespace),
+);
 console.log(`dist/index.d.cts: ${names.length} types added to the WebSocketClient namespace`);

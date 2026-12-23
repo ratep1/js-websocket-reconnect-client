@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
 - `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately. The same happens when `connect()` or `restart()` replaces a socket that `close()` is still closing; that event carries the code and reason given to `close()`. Synthetic events have no `target` (`null`), so read the address from `client.url`.
 - Getters return `null` without a socket, and are typed accordingly (previously `any`).
+- **Invalid options now throw** a `WebSocketClientError` with the code `INVALID_OPTIONS` from the constructor. This affects plain JavaScript and values from configuration: numeric strings (`"5000"`), `NaN`, negative numbers, `null`, strings instead of booleans, an unknown `errorPolicy`, a `backoffMax` below `backoffBase`. They used to be accepted silently; a negative or `NaN` delay, for example, reconnected in a loop without a pause.
 - `reconnect()` was removed. Use `connect()`, or `restart()` to replace a live connection. Automatic reconnects need no call.
 - The public `shouldClose` / `shouldRestart` fields were removed, and `webSocket` / `retryNumber` are now read-only getters (an assignment is ignored, or a `TypeError` in strict mode, which includes ES modules). `url`, `protocols` and `options` are `readonly` in the typings.
 - CommonJS typings now use `export =` (`dist/index.d.cts`), matching the runtime `module.exports = WebSocketClient`.
@@ -32,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Exponential backoff with jitter: `backoffBase`, `backoffMax`, `backoffJitter`. `reconnectRetryTimeout` is deprecated and now maps to `backoffBase`.
 - Outgoing message buffer while disconnected (`maxQueueSize`), flushed in order on open. Messages are encoded when `send()` / `sendAsync()` is called, so an unserializable value is reported right away (`false` / `SERIALIZE`), and binary data is copied into the buffer, so reusing a buffer afterwards does not change what is sent. A payload the open socket refuses is dropped (`SEND_FAILED`) instead of blocking the messages behind it. Once the client has stopped reconnecting (`closed` with reason `exhausted`, `policy` or `fatal`), `send()` returns `false` and `sendAsync()` rejects with `state.error`; `connect()` re-enables sending.
+- `schemaCodec(schema)`: checks incoming messages with any Standard Schema library (zod, valibot, arktype), without adding a dependency. Outgoing messages are not checked.
+- `messageerror` event with a `DECODE` error for messages the codec rejects. They used to be only logged.
 - `sendAsync(data, { timeout, signal })` (also `sendAsync(data, timeout)`).
 - Heartbeat: `pingMessage` every `heartbeatInterval` ms, and a reconnect after `heartbeatTimeout` ms without any received message. The two work independently.
 - `WebSocketImpl`, so the client works in Node.js without a global `WebSocket`. It is typed structurally (`WebSocketLike`), so the `ws` class is accepted without a cast. Also `binaryType`, `logger`, `errorPolicy`.
@@ -40,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Exported types: `WebSocketClientOptions`, handler types, `WebSocketConstructor`, `WebSocketLike`, `Logger`.
 
 ### Fixed
+- Reconnect delays longer than timers support (about 24.8 days, for example with `backoffMax: Infinity`) fired immediately; they are now capped. A `backoffBase` above 30 s was cut to 30 s when `backoffMax` was not set.
 - `restart()` left the client in "restart mode" forever, so a later `close()` reconnected anyway.
 - `close()` during a reconnect delay did not cancel the pending reconnect.
 - A second `connect()` leaked the previous socket.
@@ -54,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebSocketBinaryData` is now `BufferSource | Blob`, and `SharedArrayBuffer`-backed or detached (transferred) buffers are rejected with `SERIALIZE` instead of throwing. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 177 tests with a deterministic mock WebSocket and a real `ws` server, including property-based tests (random sequences of calls and events) and a chaos test (randomly dropped connections). The built package is also tested in Chromium, Firefox and WebKit, and on Node.js, Bun and Deno. Mutation testing runs weekly.
+- 231 tests with a deterministic mock WebSocket and a real `ws` server, including property-based tests (random sequences of calls and events) and a chaos test (randomly dropped connections). The built package is also tested in Chromium, Firefox and WebKit, and on Node.js, Bun and Deno. Mutation testing runs weekly.
 - The built package is checked before every release: publint, are-the-types-wrong, ES2020 syntax, bundle size, typings for ESM and CommonJS consumers, README examples, and a report of the public API (`docs/api`) that makes API changes visible in review.
 - Releases use release-please: version, changelog, tag and GitHub release come from Conventional Commits, and npm publishing runs in a separate job with provenance and trusted publishing. This replaces the manual version bump and its scripts.
 - The source can be published to JSR as `@ratep1/js-websocket-reconnect-client`, and API docs are generated with TypeDoc.

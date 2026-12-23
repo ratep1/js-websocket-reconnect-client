@@ -6,6 +6,7 @@ export type OutgoingPayload = string | WebSocketBinaryData;
 export interface Codec<In = unknown, Out = unknown> {
 	/** May throw; the message is then rejected / dropped with a `SERIALIZE` error. */
 	encode(data: Out): OutgoingPayload;
+	/** May throw; the message is then dropped and reported as `messageerror`. */
 	decode(data: unknown): In;
 }
 
@@ -60,7 +61,10 @@ function encodeDefault(data: unknown): OutgoingPayload {
 
 /**
  * Strings and binary data are sent as-is, other values are `JSON.stringify`-ed.
- * Incoming strings are `JSON.parse`-d when possible (otherwise delivered raw); binary is untouched.
+ * Incoming strings are `JSON.parse`-d; binary is untouched.
+ *
+ * A string that is not valid JSON is not an error: it is delivered as that string, whatever `In`
+ * says. Use `schemaCodec()` to reject messages of the wrong shape.
  */
 export function jsonCodec<In = unknown, Out = unknown>(): Codec<In, Out> {
 	return {

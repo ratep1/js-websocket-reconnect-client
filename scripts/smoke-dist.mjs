@@ -11,9 +11,11 @@ const NAME = "js-websocket-reconnect-client";
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve(`${NAME}/package.json`));
 
+const STATICS = ["WebSocketClientError", "exponentialBackoff", "constantBackoff", "jsonCodec", "rawCodec"];
+
 const esm = await import(NAME);
 assert.equal(esm.default, esm.WebSocketClient, "ESM: default and named export differ");
-for (const name of ["WebSocketClientError", "exponentialBackoff", "constantBackoff", "jsonCodec", "rawCodec"]) {
+for (const name of [...STATICS, "schemaCodec"]) {
 	assert.equal(typeof esm[name], "function", `ESM: missing export ${name}`);
 }
 
@@ -49,7 +51,8 @@ class FakeSocket {
 }
 
 for (const [format, Client] of Object.entries({ ESM: esm.default, CJS: cjs, UMD: umd })) {
-	for (const name of ["WebSocketClientError", "exponentialBackoff", "constantBackoff", "jsonCodec", "rawCodec"]) {
+	// `schemaCodec` is not a static in ESM, so bundlers can leave it out.
+	for (const name of format === "ESM" ? STATICS : [...STATICS, "schemaCodec"]) {
 		assert.equal(typeof Client[name], "function", `${format}: missing static ${name}`);
 	}
 	const client = new Client("ws://smoke.test", undefined, { WebSocketImpl: FakeSocket });

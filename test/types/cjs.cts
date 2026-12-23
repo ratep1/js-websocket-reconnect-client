@@ -32,6 +32,9 @@ type All = [
 	WebSocketClient.ReconnectPolicy,
 	WebSocketClient.ResolvedOptions<number, string>,
 	WebSocketClient.SendAsyncOptions,
+	WebSocketClient.StandardSchema<number>,
+	WebSocketClient.StandardSchemaIssue,
+	WebSocketClient.StandardSchemaResult<number>,
 	WebSocketClient.TimerHandle,
 	WebSocketClient.WebSocketBinaryData,
 	WebSocketClient.WebSocketClientError,
@@ -42,6 +45,16 @@ type All = [
 expectType<Equal<WebSocketClient.ClientEvents<number>["message"]["data"], number>>();
 expectType<Equal<WebSocketClient.ClosedReason, "client" | "policy" | "exhausted" | "fatal">>();
 void (0 as unknown as All);
+
+const schema: WebSocketClient.StandardSchema<{ a: number }> = {
+	"~standard": { version: 1, vendor: "test", validate: () => ({ value: { a: 1 } }) },
+};
+expectType<
+	Equal<ReturnType<typeof WebSocketClient.schemaCodec<{ a: number }>>, WebSocketClient.Codec<{ a: number }>>
+>();
+new WebSocketClient("ws://x", undefined, { codec: WebSocketClient.schemaCodec(schema) }).on("message", ({ data }) =>
+	expectType<Equal<typeof data, { a: number }>>(),
+);
 
 const error = new WebSocketClient.WebSocketClientError("TIMEOUT", "x");
 error satisfies WebSocketClient.WebSocketClientError;
