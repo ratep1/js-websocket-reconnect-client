@@ -1,7 +1,7 @@
 {
 	"name": "js-websocket-reconnect-client",
-	"version": "0.0.14",
-	"description": "This is light-weight JavaScript WebSocket library that supports reconnect",
+	"version": "0.0.15",
+	"description": "Lightweight, dependency-free TypeScript WebSocket client with automatic reconnect, exponential backoff, message buffering and heartbeat",
 	"repository": "https://github.com/ratep1/js-websocket-reconnect-client.git",
 	"author": "ratep1 <petar.maric18@gmail.com>",
 	"license": "MIT",
@@ -11,41 +11,46 @@
 	"types": "dist/index.d.ts",
 	"exports": {
 		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.esm.js",
-			"require": "./dist/index.cjs"
-		}
+			"import": {
+				"types": "./dist/index.d.ts",
+				"default": "./dist/index.esm.js"
+			},
+			"require": {
+				"types": "./dist/index.d.cts",
+				"default": "./dist/index.cjs"
+			}
+		},
+		"./package.json": "./package.json"
 	},
 	"files": [
-		"/dist"
+		"dist"
 	],
 	"type": "module",
 	"scripts": {
-		"build": "vite build",
+		"build": "vite build && vite build --mode legacy && node scripts/build-cjs-types.mjs",
 		"build:watch": "vite build --watch",
-		"dev": "vite",
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
 		"test:ui": "vitest --ui",
-		"lint": "biome check src",
-		"lint:fix": "biome check --apply",
-		"format": "biome format --write",
-		"format:check": "biome format",
-		"check": "biome check src",
-		"check:fix": "biome check --apply-unsafe src",
+		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+		"lint": "biome lint src",
+		"check": "biome check .",
+		"check:fix": "biome check --write .",
+		"format": "biome format --write .",
+		"format:check": "biome format .",
 		"clean": "rimraf dist",
-		"prepublishOnly": "yarn clean && yarn check && yarn test && yarn build",
-		"publish:dry": "yarn prepublishOnly && npm publish --dry-run",
-		"publish:beta": "yarn prepublishOnly && npm publish --tag beta",
-		"publish:next": "yarn prepublishOnly && npm publish --tag next",
-		"release": "yarn prepublishOnly && npm publish",
-		"release:patch": "./scripts/bump-version.sh",
+		"prepublishOnly": "yarn clean && yarn check && yarn typecheck && yarn test && yarn build",
+		"publish:dry": "yarn prepublishOnly && npm publish --dry-run --ignore-scripts",
+		"publish:beta": "yarn prepublishOnly && npm publish --tag beta --ignore-scripts",
+		"publish:next": "yarn prepublishOnly && npm publish --tag next --ignore-scripts",
+		"release": "yarn prepublishOnly && npm publish --ignore-scripts",
 		"release:manual": "./scripts/publish.sh",
-		"version:check": "echo \"Current version: $(node -p 'require(\"./package.json\").version')\"",
-		"version:patch": "npm version patch",
-		"version:minor": "npm version minor",
-		"version:major": "npm version major",
+		"version:set": "./scripts/bump-version.sh",
+		"version:check": "node -p \"'Current version: ' + require('./package.json').version\"",
+		"version:patch": "npm version patch --no-git-tag-version",
+		"version:minor": "npm version minor --no-git-tag-version",
+		"version:major": "npm version major --no-git-tag-version",
 		"prepare": "husky"
 	},
 	"devDependencies": {
@@ -54,7 +59,6 @@
 		"@vitest/coverage-v8": "^3.2.4",
 		"@vitest/ui": "^3.2.4",
 		"husky": "^9.1.7",
-		"jsdom": "^27.0.0",
 		"lint-staged": "^16.2.4",
 		"rimraf": "^6.0.1",
 		"typescript": "^5.9.3",
@@ -71,6 +75,12 @@
 		"client",
 		"typescript",
 		"browser",
-		"realtime"
-	]
+		"realtime",
+		"reconnecting-websocket",
+		"backoff",
+		"heartbeat"
+	],
+	"unpkg": "dist/index.umd.js",
+	"jsdelivr": "dist/index.umd.js",
+	"sideEffects": false
 }

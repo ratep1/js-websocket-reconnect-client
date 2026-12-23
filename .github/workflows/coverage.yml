@@ -2,7 +2,7 @@ name: Coverage
 
 on:
   pull_request:
-    branches: [ master, main, develop ]
+    branches: [ main, develop ]
 
 permissions:
   contents: read
@@ -17,14 +17,14 @@ jobs:
       with:
         fetch-depth: 0
     
-    - name: Use Node.js 20.x
-      uses: actions/setup-node@v4
-      with:
-        node-version: 20.x
-        cache: 'yarn'
-    
     - name: Enable Corepack
       run: corepack enable
+
+    - name: Use Node.js 22.x
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+        cache: 'yarn'
     
     - name: Install dependencies
       run: yarn install --immutable
@@ -33,10 +33,10 @@ jobs:
       run: yarn test:coverage
     
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v5
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
-        file: ./coverage/lcov.info
+        files: ./coverage/lcov.info
         flags: pr-tests
         name: pr-coverage
         fail_ci_if_error: false

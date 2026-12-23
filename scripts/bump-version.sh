@@ -1,31 +1,20 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Set the package version (no git tag, no commit).
+# Usage: ./scripts/bump-version.sh <version|patch|minor|major>
+set -euo pipefail
 
-# Simple version bump script
-# Usage: ./scripts/bump-version.sh <version>
-
-set -e
-
-VERSION=$1
-
+VERSION=${1:-}
 if [ -z "$VERSION" ]; then
-    echo "Usage: $0 <version>"
-    echo "Example: $0 0.0.15"
-    exit 1
+	echo "Usage: $0 <version|patch|minor|major>"
+	echo "Example: $0 0.1.0"
+	exit 1
 fi
 
-echo "🚀 Bumping version to $VERSION"
-
-# Update package.json version
-yarn version --new-version "$VERSION" --no-git-tag-version
-
-# Update changelog
-echo "📝 Don't forget to update CHANGELOG.md with version $VERSION"
-
-# Show what changed
-echo "✅ Version bumped to $VERSION"
+npm version "$VERSION" --no-git-tag-version --no-commit-hooks >/dev/null
+NEW_VERSION=$(node -p "require('./package.json').version")
+echo "✅ Version set to $NEW_VERSION"
 echo ""
 echo "Next steps:"
-echo "1. Update CHANGELOG.md"
-echo "2. Commit changes: git add . && git commit -m 'chore(release): bump version to $VERSION'"
-echo "3. Push to trigger release: git push origin main"
-echo "4. Or use the GitHub Release workflow for manual releases"
+echo "1. Update CHANGELOG.md for $NEW_VERSION"
+echo "2. Open a PR: git switch -c release/v$NEW_VERSION && git commit -am 'chore(release): v$NEW_VERSION'"
+echo "3. After merge, run the 'Release' workflow on GitHub (Actions → Release) with version_type=custom, custom_version=$NEW_VERSION"

@@ -33,7 +33,8 @@ Fixes #(issue number)
 
 ### Test Commands Run:
 ```bash
-yarn test
+yarn check
+yarn typecheck
 yarn test:coverage
 yarn build
 ```
