@@ -49,6 +49,8 @@ The package supports Node.js 20+. Node.js only has a global `WebSocket` from ver
 
 ```typescript
 import WebSocket from "ws";
+import WebSocketClient from "js-websocket-reconnect-client";
+
 const client = new WebSocketClient("ws://localhost:8080", undefined, { WebSocketImpl: WebSocket });
 ```
 
@@ -81,7 +83,7 @@ The pieces are small and replaceable:
 
 ## 🔧 Configuration
 
-```typescript
+```text
 new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>)
 ```
 
@@ -144,6 +146,8 @@ Any number of listeners can subscribe. A listener that throws is logged and does
 Every rejection is a `WebSocketClientError` with a `code`: `ABORTED`, `CLOSED_BY_CLIENT`, `CONNECT_FAILED`, `INVALID_SOCKET`, `NO_IMPLEMENTATION`, `QUEUE_FULL`, `RECONNECT_EXHAUSTED`, `RECONNECT_REJECTED`, `SEND_FAILED` (the open socket refused the payload), `SERIALIZE` or `TIMEOUT`.
 
 ```typescript
+import { WebSocketClientError } from "js-websocket-reconnect-client";
+
 try {
 	await client.sendAsync(message, { timeout: 2000 });
 } catch (error) {
