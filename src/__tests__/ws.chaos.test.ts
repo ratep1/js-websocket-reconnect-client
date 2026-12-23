@@ -25,17 +25,21 @@ const seed = Number(process.env.CHAOS_SEED ?? Date.now() % 1_000_000);
 it(`recovers from a chaotic server (CHAOS_SEED=${seed})`, async () => {
 	const random = seeded(seed);
 	let mode: "chaos" | "down" | "healthy" = "chaos";
+	const isDown = () => mode === "down";
+	let refusedWhileDown = 0;
 	const received: number[] = [];
 	const wss = new WebSocketServer({ noServer: true });
 	const server = http.createServer();
 	server.on("upgrade", async (request, socket: Socket, head) => {
 		socket.on("error", () => {});
-		if (mode === "down" || (mode === "chaos" && random() < 0.25)) {
+		if (isDown()) refusedWhileDown++;
+		if (isDown() || (mode === "chaos" && random() < 0.25)) {
 			socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
 			return;
 		}
 		if (mode === "chaos") await sleep(random() * 20);
-		if (socket.destroyed) return;
+		// The server may have gone down during the handshake.
+		if (socket.destroyed || isDown()) return void socket.destroy();
 		wss.handleUpgrade(request, socket, head, (ws) => {
 			ws.on("message", (data) => received.push(Number(data)));
 			if (mode !== "chaos") return;
@@ -77,7 +81,9 @@ it(`recovers from a chaotic server (CHAOS_SEED=${seed})`, async () => {
 		// Server gone: everything sent from now on is buffered.
 		mode = "down";
 		for (const ws of wss.clients) ws.terminate();
-		await vi.waitFor(() => expect(client.isConnected()).toBe(false));
+		// Not just "disconnected": a handshake accepted right before could still complete, and messages
+		// flushed into that dying socket are lost in flight, not buffered.
+		await vi.waitFor(() => expect(refusedWhileDown).toBeGreaterThan(0));
 		const buffered = Array.from({ length: 50 }, () => ++id);
 		for (const n of buffered) expect(client.send(String(n))).toBe(true);
 		await sleep(50);
