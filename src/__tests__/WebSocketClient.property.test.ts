@@ -1,8 +1,8 @@
 // Property-based tests: random sequences of calls, socket events and time, with invariants checked
 // after every step. A failure prints a minimal sequence and a seed to replay it with.
 import * as fc from "fast-check";
-import WebSocketClient, { constantBackoff, exponentialBackoff } from "../index";
-import { MockWebSocket } from "./helpers/MockWebSocket";
+import WebSocketClient, { constantBackoff, exponentialBackoff } from "../index.ts";
+import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 const RUNS = 3000;
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };

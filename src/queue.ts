@@ -1,6 +1,6 @@
-import type { Clock, TimerHandle } from "./clock";
-import { toError, WebSocketClientError } from "./errors";
-import type { OutgoingPayload } from "./strategies/codec";
+import type { Clock, TimerHandle } from "./clock.ts";
+import { toError, WebSocketClientError } from "./errors.ts";
+import type { OutgoingPayload } from "./strategies/codec.ts";
 
 interface QueueItem {
 	/** Already encoded, so encoding errors surface when the message is sent, not on flush. */

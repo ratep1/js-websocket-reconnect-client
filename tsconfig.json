@@ -12,6 +12,7 @@
 
 		/* Interop Constraints */
 		"isolatedModules": true,
+		"allowImportingTsExtensions": true,
 		"verbatimModuleSyntax": false,
 		"esModuleInterop": true,
 		"forceConsistentCasingInFileNames": true,

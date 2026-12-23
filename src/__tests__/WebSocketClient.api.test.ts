@@ -1,4 +1,4 @@
-import CjsDefault from "../default";
+import CjsDefault from "../default.ts";
 import WebSocketClient, {
 	type ConnectionState,
 	constantBackoff,
@@ -7,8 +7,8 @@ import WebSocketClient, {
 	WebSocketClientError,
 	type WebSocketClientOptions,
 	type WebSocketConstructor,
-} from "../index";
-import { MockWebSocket } from "./helpers/MockWebSocket";
+} from "../index.ts";
+import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 const URL = "ws://localhost:1234";
 const silentLogger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };

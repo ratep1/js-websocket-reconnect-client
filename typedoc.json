@@ -1,0 +1,9 @@
+{
+	"$schema": "https://typedoc.org/schema.json",
+	"entryPoints": ["src/index.ts"],
+	"tsconfig": "tsconfig.json",
+	"out": "temp/docs",
+	"excludePrivate": true,
+	"excludeInternal": true,
+	"includeVersion": true
+}

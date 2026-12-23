@@ -1,5 +1,5 @@
-import { BINARY_TYPES, STATES } from "../constants";
-import { MockWebSocket } from "./helpers/MockWebSocket";
+import { BINARY_TYPES, STATES } from "../constants.ts";
+import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 describe("Constants", () => {
 	describe("STATES", () => {

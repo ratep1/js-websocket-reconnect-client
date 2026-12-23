@@ -1,4 +1,4 @@
-import WebSocketClient, { constantBackoff, WebSocketClientError } from "../src/index";
+import WebSocketClient, { constantBackoff, WebSocketClientError } from "../src/index.ts";
 
 const ECHO_URL = "wss://echo.websocket.events";
 
