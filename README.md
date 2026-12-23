@@ -1,303 +1,187 @@
 # WebSocket Client with Automatic Reconnect
 
-[![npm version](https://badge.fury.io/js/js-websocket-reconnect-client.svg)](https://badge.fury.io/js/js-websocket-reconnect-client)
-[![CI/CD](https://github.com/ratep1/js-websocket-reconnect-client/workflows/CI%2FCD/badge.svg)](https://github.com/ratep1/js-websocket-reconnect-client/actions)
-[![codecov](https://codecov.io/gh/ratep1/js-websocket-reconnect-client/branch/master/graph/badge.svg)](https://codecov.io/gh/ratep1/js-websocket-reconnect-client)
-[![TypeScript](https://img.shields.io/badge/%3C%2F%3E-TypeScript-%230074c1.svg)](http://www.typescriptlang.org/)
+[![npm version](https://img.shields.io/npm/v/js-websocket-reconnect-client.svg)](https://www.npmjs.com/package/js-websocket-reconnect-client)
+[![CI/CD](https://github.com/ratep1/js-websocket-reconnect-client/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ratep1/js-websocket-reconnect-client/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/ratep1/js-websocket-reconnect-client/branch/main/graph/badge.svg)](https://codecov.io/gh/ratep1/js-websocket-reconnect-client)
 
-A lightweight, modern TypeScript WebSocket client library with automatic reconnection capabilities, comprehensive error handling, and full type safety.
+A small (~5 kB gzipped), dependency-free TypeScript wrapper around the standard `WebSocket` that keeps the connection alive.
 
 ## ✨ Features
 
-- 🔄 **Automatic Reconnection** - Intelligent reconnection with configurable retry strategies
-- 📦 **TypeScript First** - Full type safety and IntelliSense support
-- 🎯 **Event-Driven** - Clean event handler system
-- 🛡️ **Error Handling** - Robust error handling and recovery
-- 🧪 **Well Tested** - Comprehensive test suite with Vitest
-- 🌐 **Universal** - Works in browsers and Node.js environments
-- 📱 **Lightweight** - Minimal bundle size with zero dependencies
+- 🔄 **Automatic reconnect** with exponential backoff, jitter, a retry limit and a "gave up" callback
+- 📬 **Message buffering**: messages sent while disconnected are delivered, in order, after (re)connecting
+- ✅ **`sendAsync()`**: a promise that resolves once the message is handed to the socket
+- 💓 **Heartbeat**: optional ping messages and reconnect on inactivity
+- 🧩 **Any WebSocket implementation**: the browser global, or injected (`ws`, `isomorphic-ws`) for Node.js
+- 🧭 **Explicit state machine** with `statechange` events, typed messages, typed errors and `AbortSignal` support
+- 📦 **ESM, CJS and UMD** builds with correct typings for both `import` and `require`
 
 ## 📦 Installation
 
-Using yarn (recommended):
 ```bash
 yarn add js-websocket-reconnect-client
-```
-
-Using npm:
-```bash
+# or
 npm install js-websocket-reconnect-client
 ```
-
-> **Note**: This project uses Yarn as the preferred package manager. All examples show both yarn and npm commands.
 
 ## 🚀 Quick Start
 
 ```typescript
-import WebSocketClient from 'js-websocket-reconnect-client';
+import WebSocketClient from "js-websocket-reconnect-client";
 
-const client = new WebSocketClient('ws://localhost:8080');
+type ServerMessage = { type: "chat"; text: string };
+type ClientMessage = { type: "say"; text: string };
 
-// Set up event handlers
-client.addOnOpenHandler(() => {
-  console.log('Connected to WebSocket server');
-});
+const client = new WebSocketClient<ServerMessage, ClientMessage>("wss://example.com/socket");
 
-client.addOnMessageHandler((message, event) => {
-  console.log('Received message:', message);
-});
+client.on("open", () => console.log("connected"));
+client.on("message", ({ data }) => console.log(data.text)); // typed
+client.on("close", (event) => console.log("closed", event.code));
+client.on("reconnecting", ({ attempt, delay }) => console.log(`retry #${attempt} in ${delay}ms`));
 
-client.addOnCloseHandler((event) => {
-  console.log('Connection closed:', event.code, event.reason);
-});
-
-client.addOnErrorHandler((event) => {
-  console.error('WebSocket error:', event);
-});
-
-// Connect
-client.connect();
-
-// Send messages
-client.send({ type: 'greeting', message: 'Hello Server!' });
+await client.connect(); // rejects if this first attempt fails (reconnects still continue)
+client.send({ type: "say", text: "Hello!" }); // buffered while offline, JSON-encoded
 ```
+
+### Node.js
+
+Node.js only has a global `WebSocket` from version 22. On older versions, or to use a specific implementation, pass it in:
+
+```typescript
+import WebSocket from "ws";
+const client = new WebSocketClient("ws://localhost:8080", undefined, { WebSocketImpl: WebSocket });
+```
+
+CommonJS returns the class itself: `const WebSocketClient = require("js-websocket-reconnect-client")`. The helpers are statics on it (`WebSocketClient.jsonCodec()`, `WebSocketClient.exponentialBackoff()`, `WebSocketClient.WebSocketClientError`). Types are available as `WebSocketClient.WebSocketClientOptions` and so on.
+
+## 🧭 How it works
+
+The client is an explicit state machine. `client.state` and the `statechange` event expose it:
+
+```
+idle ──connect()──▶ connecting ──open──▶ open
+                      ▲   │                │ connection lost / heartbeat timeout
+                      │   └──failed──┐     ▼
+                      └──timer──── waiting (backoff)
+any ──close()──▶ closing ──▶ closed { reason: "client" }
+waiting ──no more attempts / policy says no / fatal error──▶ closed { reason: "exhausted" | "policy" | "fatal" }
+```
+
+Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
+
+The pieces are small and replaceable:
+
+| Concern | Default | Replace with |
+|---|---|---|
+| Reconnect delay | `exponentialBackoff()` | `backoff: constantBackoff(2000)` or any `{ delay(attempt) => ms \| null }` |
+| Whether to reconnect | always | `reconnectPolicy: (event, attempt) => boolean` |
+| Message format | `jsonCodec()` | `rawCodec()` or any `{ encode, decode }` |
+| Timers | global timers | `clock` (for tests or special runtimes) |
+| WebSocket | global `WebSocket` | `WebSocketImpl` |
 
 ## 🔧 Configuration
 
-### Constructor Options
-
 ```typescript
-new WebSocketClient(url, protocols?, options?)
+new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>)
 ```
 
-#### Parameters
+| Option | Default | Description |
+|---|---|---|
+| `shouldReconnect` | `true` | Reconnect automatically when the connection is lost. |
+| `backoff` | `exponentialBackoff(...)` | Reconnect delay strategy: `delay(attempt)` returns ms, or `null` to give up. |
+| `reconnectPolicy` | – | `(event, attempt) => boolean`. Return `false` to stop reconnecting, e.g. `(e) => e.code < 4000`. |
+| `codec` | `jsonCodec()` | `{ encode(data): string \| binary, decode(raw): In }`. |
+| `backoffBase` / `backoffMax` / `backoffJitter` / `reconnectRetryMaxNumber` | `1000` / `30000` / `300` / `10` | Shorthands for the default `exponentialBackoff`. `0` attempts means unlimited. Ignored when `backoff` is set. |
+| `parsedMessage` | `true` | Shorthand: `false` selects `rawCodec()`. |
+| `maxQueueSize` | `100` | Messages buffered while disconnected; `0` disables buffering. |
+| `heartbeatInterval` / `heartbeatTimeout` | `0` / `0` | Heartbeat tick, and reconnect after this much inactivity (ms). |
+| `pingMessage` | – | `string` or `() => string` sent on every heartbeat tick. |
+| `errorPolicy` | `"notify"` | `"close"` also closes the socket on `error` (reconnect still applies). |
+| `binaryType` | – | Applied to every new socket. |
+| `WebSocketImpl` | global `WebSocket` | WebSocket constructor. |
+| `clock` | global timers | `{ now, setTimeout, clearTimeout, setInterval, clearInterval }`. |
+| `logger` / `debug` | `console` / `false` | Warnings and errors, plus lifecycle logs when `debug` is on. |
+| `reconnectRetryTimeout`, `shouldReconnectOnClose` | – | **Deprecated** aliases for `backoffBase` and `reconnectPolicy`. |
 
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `url` | `string` | ✅ | WebSocket server URL |
-| `protocols` | `string \| string[]` | ❌ | Sub-protocols |
-| `options` | `WebSocketClientOptions` | ❌ | Configuration options |
+## 📚 API
 
-#### Options Interface
+### Events: `on(type, listener)` returns an unsubscribe function; `once()` and `off()` also exist
+
+| Event | Payload |
+|---|---|
+| `open` | `Event` |
+| `message` | `{ data: In, event: MessageEvent }` |
+| `close` | `CloseEvent`. For `restart()` and a heartbeat timeout this is a synthetic `{ code: 1000, reason: "Client restart" }` or `{ code: 1006, reason: "Heartbeat timeout" }`. |
+| `error` | `Event` |
+| `statechange` | `{ prev: ConnectionState, next: ConnectionState }` |
+| `reconnecting` | `{ attempt, delay }`, emitted after `close` when a retry is scheduled |
+| `reconnectfailed` | `{ attempts }` |
+
+Any number of listeners can subscribe. A listener that throws is logged and does not affect the client or the other listeners.
+
+### Connection
+
+| Method | Description |
+|---|---|
+| `connect({ signal }?): Promise<void>` | Resolves on open and rejects (`CONNECT_FAILED`) if this attempt fails. Joins an attempt that is already in progress. The `signal` only stops the waiting, not the connection. Ignoring the promise is safe. |
+| `close(code?, reason?)` | Closes without reconnecting. Buffered messages and pending promises reject with `CLOSED_BY_CLIENT`. `connect()` works again afterwards. |
+| `shutdown(timeout = 5000)` | `close()`, then waits for the close event. |
+| `restart()` | Replaces the socket and connects immediately. |
+| `state` | `ConnectionState`: `{ kind: "idle" \| "connecting" \| "open" \| "waiting" \| "closing" \| "closed", ... }` |
+| `isConnected()`, `isConnecting()`, `retryNumber`, `getQueueSize()` | Shortcuts. |
+| `getCurrentState()`, `getUrl()`, `getProtocol()`, `getExtensions()`, `getBinaryType()`, `getBufferedAmount()` | Values from the current or last socket, or `null`. |
+
+### Sending
+
+| Method | Description |
+|---|---|
+| `send(data): boolean` | Sends, or buffers while offline. Returns `false` if the message was dropped. |
+| `sendAsync(data, { timeout = 10000, signal }?)` | Resolves once the message is handed to the socket. |
+
+### Errors
+
+Every rejection is a `WebSocketClientError` with a `code`: `ABORTED`, `CLOSED_BY_CLIENT`, `CONNECT_FAILED`, `INVALID_SOCKET`, `NO_IMPLEMENTATION`, `QUEUE_FULL`, `RECONNECT_EXHAUSTED`, `RECONNECT_REJECTED`, `SERIALIZE` or `TIMEOUT`.
 
 ```typescript
-interface WebSocketClientOptions {
-  shouldReconnect?: boolean;          // Enable automatic reconnection (default: true)
-  reconnectRetryTimeout?: number;     // Delay between reconnection attempts in ms (default: 1000)
-  reconnectRetryMaxNumber?: number;   // Maximum number of reconnection attempts (default: 10)
-  parsedMessage?: boolean;            // Auto-parse JSON messages (default: true)
-  debug?: boolean;                    // Enable debug logging (default: false)
+try {
+	await client.sendAsync(message, { timeout: 2000 });
+} catch (error) {
+	if (error instanceof WebSocketClientError && error.code === "TIMEOUT") retryLater();
 }
 ```
 
-### Example with Custom Options
+### Deprecated: removed in 1.0
 
-```typescript
-const client = new WebSocketClient('ws://localhost:8080', ['wamp', 'soap'], {
-  shouldReconnect: true,
-  reconnectRetryTimeout: 2000,
-  reconnectRetryMaxNumber: 5,
-  parsedMessage: true,
-  debug: true
-});
-```
-
-## 📚 API Reference
-
-### Event Handlers
-
-#### addOnOpenHandler(handler)
-Set the connection open event handler.
-```typescript
-client.addOnOpenHandler((event: Event) => {
-  console.log('WebSocket connection opened');
-});
-```
-
-#### addOnMessageHandler(handler)
-Set the message received event handler.
-```typescript
-client.addOnMessageHandler((message: any, event: MessageEvent) => {
-  console.log('Message received:', message);
-});
-```
-
-#### addOnCloseHandler(handler)
-Set the connection close event handler.
-```typescript
-client.addOnCloseHandler((event: CloseEvent) => {
-  console.log('Connection closed:', event.code, event.reason);
-});
-```
-
-#### addOnErrorHandler(handler)
-Set the error event handler.
-```typescript
-client.addOnErrorHandler((event: Event) => {
-  console.error('WebSocket error occurred');
-});
-```
-
-### Connection Management
-
-#### connect()
-Establish WebSocket connection.
-```typescript
-client.connect();
-```
-
-#### close(reconnect?: boolean)
-Close the WebSocket connection.
-```typescript
-client.close(); // Close permanently
-client.close(true); // Close and allow reconnection
-```
-
-#### restart()
-Restart the WebSocket connection.
-```typescript
-client.restart();
-```
-
-#### send(data: any)
-Send data through the WebSocket connection.
-```typescript
-const success = client.send({ type: 'message', data: 'Hello!' });
-if (success) {
-  console.log('Message sent successfully');
-}
-```
-
-### Utility Methods
-
-#### getCurrentState()
-Get the current WebSocket connection state.
-```typescript
-const state = client.getCurrentState(); // "CONNECTING" | "OPEN" | "CLOSING" | "CLOSED"
-```
-
-#### getUrl()
-Get the WebSocket URL.
-```typescript
-const url = client.getUrl();
-```
-
-#### getProtocol()
-Get the active protocol.
-```typescript
-const protocol = client.getProtocol();
-```
-
-#### getBinaryType()
-Get the binary data type.
-```typescript
-const binaryType = client.getBinaryType();
-```
-
-#### getBufferedAmount()
-Get the amount of buffered data.
-```typescript
-const buffered = client.getBufferedAmount();
-```
+`addOnOpenHandler` / `addOnMessageHandler` / `addOnCloseHandler` / `addOnErrorHandler` / `addOnReconnectFailedHandler` and the `onOpen` / `onMessage` / `onClose` / `onError` / `onReconnectFailed` properties still work. Each holds one handler, and setting a new one replaces it. Use `on()` instead. `close(true)` → `restart()`. `close(false, code, reason)` and `closePermanently()` → `close(code, reason)`.
 
 ## 🧪 Development
 
-### Prerequisites
-- Node.js 16.x or higher
-- npm or yarn
-- Node.js 20.x or higher (recommended for modern tooling)
+Requires Node.js 20+ and Yarn 4 (via Corepack: `corepack enable`).
 
-If you prefer Yarn (recommended for this repo) make sure Corepack is enabled so `yarn` is available in zsh:
-
-```zsh
-# enable Corepack (bundled with Node 16.10+)
-corepack enable
-# prepare and activate the stable Yarn release
-corepack prepare yarn@stable --activate
-```
-
-### Setup
 ```bash
-# Clone the repository
 git clone https://github.com/ratep1/js-websocket-reconnect-client.git
 cd js-websocket-reconnect-client
-
-# Install dependencies (enable Corepack first if `yarn` is missing)
-corepack enable || true
-corepack prepare yarn@stable --activate || true
-
-# Install with yarn (preferred)
+corepack enable
 yarn install
-# or fallback to npm
-npm install
-
-# Run tests
-yarn test
-# or
-npm test
-
-# Build the project
-yarn build
-# or
-npm run build
-
-# Run code quality checks
-yarn check
-# or
-npm run check
 ```
 
-### Scripts
-
 | Script | Description |
-|--------|-------------|
-| `yarn build` / `npm run build` | Build the project with Vite |
-| `yarn build:watch` / `npm run build:watch` | Build in watch mode with Vite |
-| `yarn dev` / `npm run dev` | Start Vite development server |
-| `yarn test` / `npm test` | Run Vitest tests |
-| `yarn test:watch` / `npm run test:watch` | Run tests in watch mode |
-| `yarn test:coverage` / `npm run test:coverage` | Run tests with coverage report |
-| `yarn test:ui` / `npm run test:ui` | Open Vitest UI for interactive testing |
-| `yarn check` / `npm run check` | Run Biome checks (lint + format) |
-| `yarn check:fix` / `npm run check:fix` | Fix Biome issues automatically |
-| `yarn format` / `npm run format` | Format code with Biome |
-| `yarn format:check` / `npm run format:check` | Check code formatting |
+|---|---|
+| `yarn test` / `yarn test:watch` / `yarn test:coverage` | Run the Vitest suite |
+| `yarn typecheck` | Type-check library, tests and examples |
+| `yarn check` / `yarn check:fix` | Biome lint + format check / auto-fix |
+| `yarn format` | Format with Biome |
+| `yarn build` | Build ESM, CJS, UMD and typings into `dist/` |
+| `yarn publish:dry` | All checks plus `npm publish --dry-run` |
+
+See [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release process and [examples/](examples/) for usage examples.
 
 ## 🤝 Contributing
 
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+1. Fork the repository and create a branch (`git switch -c feature/amazing-feature`)
+2. Make sure `yarn check && yarn typecheck && yarn test` pass
+3. Open a pull request against `main`
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 🛠️ Built With
-
-- [TypeScript](https://www.typescriptlang.org/) - Type-safe JavaScript
-- [Vite](https://vitejs.dev/) - Lightning-fast build tool
-- [Vitest](https://vitest.dev/) - Blazing fast testing framework
-- [Biome](https://biomejs.dev/) - Fast formatter and linter
-
-## 📈 Changelog
-
-### v0.0.13
-- 🎉 Complete modernization with TypeScript 5.x
-- ✅ Added comprehensive test suite
-- 🔧 Modern development tooling (ESLint, Prettier, Jest)
-- 📚 Updated documentation
-- 🐛 Fixed WebSocket state constants bug
-- 🚀 CI/CD pipeline with GitHub Actions
-
-## 📚 Documentation
-
-- [Publishing Guide](docs/PUBLISHING.md) - How to publish new versions
-- [API Reference](docs/API.md) - Complete API documentation
-- [Examples](examples/) - Usage examples and demos
-
----
-
-Made with ❤️ by [ratep1](https://github.com/ratep1)
+MIT. See [LICENSE](LICENSE). Release notes are in [CHANGELOG.md](CHANGELOG.md).

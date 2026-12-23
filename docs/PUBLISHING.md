@@ -1,158 +1,52 @@
 # Publishing Guide
 
-This guide explains how to publish new versions of the WebSocket client library.
+## 🚀 Recommended: the Release workflow
 
-## 🚀 Automated Publishing (Recommended)
+`main` is protected, so releases never push to it directly.
 
-### GitHub Release (Preferred)
-1. Create a new release on GitHub with a semantic version tag (e.g., `v0.0.15`)
-2. The release workflow will automatically:
-   - Run tests and build
-   - Publish to npm
-   - Update changelog
-   - Create GitHub release notes
+1. Update `CHANGELOG.md` (move the `Unreleased` entries under the new version) and merge it to `main`.
+2. On GitHub, go to **Actions → Release → Run workflow** and choose:
+   - `version_type`: `patch` / `minor` / `major`, or `custom` with `custom_version` (e.g. `0.1.0`, `0.1.0-beta.1`)
+   - `tag`: npm dist-tag (`latest`, `beta`, `next`, `alpha`)
+   - `dry_run`: build and `npm publish --dry-run` only
+3. The workflow then:
+   - validates the version and checks that it isn't already published or tagged;
+   - runs `yarn prepublishOnly` (Biome, typecheck, tests, build);
+   - publishes to npm with provenance;
+   - **only then** creates the `vX.Y.Z` tag and the GitHub release;
+   - opens a `release/vX.Y.Z` PR with the `package.json` bump. **Merge it** so `main` stays in sync with npm.
 
-### Push to Master
-Publishing happens automatically when you push to the `master` branch:
-- Tests must pass
-- Build must succeed
-- Publishes with current version in `package.json`
+> PRs opened with `GITHUB_TOKEN` do not trigger CI. To run CI on the bump PR, use a PAT secret in the last step of `release.yml`.
 
-## 🛠️ Manual Publishing
+### Required secrets
+- `NPM_TOKEN`: npm automation token with publish rights
+- `CODECOV_TOKEN`: optional; coverage upload is skipped quietly without it
 
-### Quick Commands
+## 🛠️ Manual publishing
 
 ```bash
-# Check current version
-yarn version:check
-
-# Dry run (see what would be published)
-yarn publish:dry
-
-# Publish beta version
-yarn publish:beta
-
-# Publish next version  
-yarn publish:next
-
-# Manual interactive publishing
-yarn release:manual
+yarn version:set 0.1.0        # or: patch | minor | major (no git tag, no commit)
+yarn publish:dry              # all checks, then npm publish --dry-run
+yarn release:manual           # interactive: checks, dry run, then publish (asks for confirmation)
+# or non-interactive:
+yarn release                  # latest
+yarn publish:beta             # beta dist-tag
+yarn publish:next             # next dist-tag
 ```
 
-### Step-by-Step Manual Process
+After a manual publish, tag the commit and push the tag (`git tag -a v0.1.0 -m "Release v0.1.0" && git push origin v0.1.0`), and merge the version bump to `main` via a PR.
 
-1. **Ensure you're on master and up to date:**
-   ```bash
-   git checkout master
-   git pull origin master
-   ```
+`prepublishOnly` runs `clean → check → typecheck → test → build`. The publish scripts run it once explicitly, then call `npm publish --ignore-scripts` so it doesn't run twice.
 
-2. **Run full test suite:**
-   ```bash
-   yarn test:coverage
-   ```
+## ✅ Post-publish checks
 
-3. **Update version (choose one):**
-   ```bash
-   yarn version:patch  # 0.0.14 → 0.0.15
-   yarn version:minor  # 0.0.14 → 0.1.0  
-   yarn version:major  # 0.0.14 → 1.0.0
-   ```
-
-4. **Publish:**
-   ```bash
-   yarn release:manual  # Interactive script
-   # OR
-   yarn release        # Direct publish
-   ```
-
-5. **Push version commit and tag:**
-   ```bash
-   git push origin master --tags
-   ```
-
-## 🔒 Prerequisites
-
-### NPM Authentication
 ```bash
-npm login
-# OR set NPM_TOKEN environment variable
-export NPM_TOKEN=your_npm_token
+npm view js-websocket-reconnect-client version dist-tags
+npm install js-websocket-reconnect-client@latest
 ```
-
-### Required Secrets (for CI)
-- `NPM_TOKEN` - NPM authentication token
-- `CODECOV_TOKEN` - Code coverage reporting
-
-## 📋 Pre-Publish Checklist
-
-The `prepublishOnly` script automatically runs:
-- ✅ Clean previous build (`yarn clean`)
-- ✅ Lint and format check (`yarn check`)  
-- ✅ Full test suite (`yarn test`)
-- ✅ Production build (`yarn build`)
-
-## 🎯 Publishing Tags
-
-- `latest` (default) - Stable releases
-- `beta` - Beta releases (`yarn publish:beta`)
-- `next` - Next/experimental releases (`yarn publish:next`)
 
 ## 🐛 Troubleshooting
 
-### Common Issues
-
-1. **Version already exists:**
-   ```bash
-   yarn version:patch  # Bump version first
-   ```
-
-2. **Tests failing:**
-   ```bash
-   yarn test:coverage  # Fix failing tests
-   ```
-
-3. **Build errors:**
-   ```bash
-   yarn clean && yarn build  # Clean rebuild
-   ```
-
-4. **Authentication issues:**
-   ```bash
-   npm login  # Re-authenticate
-   ```
-
-### Emergency Unpublish
-```bash
-# Only within 24 hours of publishing
-npm unpublish js-websocket-reconnect-client@0.0.15
-```
-
-## 📊 Post-Publish Verification
-
-1. **Check npm:**
-   ```bash
-   npm view js-websocket-reconnect-client
-   ```
-
-2. **Test installation:**
-   ```bash
-   npm install js-websocket-reconnect-client@latest
-   ```
-
-3. **Verify GitHub release:** Check releases page for automated release
-
-4. **Monitor downloads:** Check npm package page for download stats
-
-## ⚠️ Important Notes
-
-### Protected Branch Policy
-- **Master branch is protected** and requires pull requests for all changes
-- The automated release workflow only creates Git tags - it doesn't modify master directly
-- Version bumps should be done manually through pull requests when needed
-- All package publishing is automated through GitHub Actions once releases are triggered
-
-### Security Requirements
-- Repository requires `NPM_TOKEN` secret for automated publishing
-- `CODECOV_TOKEN` is needed for coverage reporting in pull requests
-- All releases are automatically tagged and documented
+- **Version already exists:** pick a new version; npm never allows re-publishing a version.
+- **Auth errors:** `npm login` locally, or check the `NPM_TOKEN` secret.
+- **Emergency:** prefer `npm deprecate js-websocket-reconnect-client@<version> "<reason>"`. `npm unpublish` only works within 72 hours.

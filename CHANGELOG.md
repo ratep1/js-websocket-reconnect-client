@@ -5,11 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] (planned as 0.1.0)
+
+### ⚠️ Breaking changes
+- `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
+- `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
+- `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately.
+- Serialization errors reject with `WebSocketClientError` (`code: "SERIALIZE"`, `cause`: the original `TypeError`).
+- Getters return `null` without a socket, and are typed accordingly (previously `any`).
+- The public `shouldClose` / `shouldRestart` fields were removed.
+- CommonJS typings now use `export =` (`dist/index.d.cts`), matching the runtime `module.exports = WebSocketClient`.
+
+### Architecture
+- The client is an explicit state machine (`idle / connecting / open / waiting / closing / closed`). Each state owns its socket or timer, and the resources are released on exit. Exposed as `client.state` and the `statechange` event.
+- Split into small modules: `Connection` (one socket per attempt; events from replaced sockets are impossible), `OutgoingQueue`, `Heartbeat`, `TypedEmitter`, strategies (`backoff`, `codec`), injectable `Clock`.
+- Strategy pattern: `backoff` (`exponentialBackoff`, `constantBackoff` or custom), `reconnectPolicy`, and `codec` (`jsonCodec`, `rawCodec` or custom). The flat options remain as shorthands.
+- Observer pattern: `on` / `once` / `off` with multiple typed listeners (`open`, `message`, `close`, `error`, `statechange`, `reconnecting`, `reconnectfailed`). A throwing listener is isolated.
+- Generic `WebSocketClient<In, Out>` with typed messages.
+- All rejections are `WebSocketClientError` with a `code`.
+- `AbortSignal` for `connect({ signal })` and `sendAsync(data, { signal })`.
+- `addOnXHandler`, the `onX` properties, `close(boolean, …)`, `closePermanently()`, `reconnectRetryTimeout` and `shouldReconnectOnClose` are deprecated (removed in 1.0).
+- ESM build: named exports. CJS/UMD build: the class itself, with helpers as statics.
+
+### Added
+- Exponential backoff with jitter: `backoffBase`, `backoffMax`, `backoffJitter`. `reconnectRetryTimeout` is deprecated and now maps to `backoffBase`.
+- Outgoing message buffer while disconnected (`maxQueueSize`), flushed in order on open.
+- `sendAsync(data, timeout)`.
+- Heartbeat: `heartbeatInterval`, `heartbeatTimeout`, `pingMessage`.
+- `WebSocketImpl`, so the client works in Node.js without a global `WebSocket`. Also `binaryType`, `logger`, `errorPolicy`, `shouldReconnectOnClose`.
+- `addOnReconnectFailedHandler()`, `shutdown()`, `closePermanently()`, `isConnected()`, `isConnecting()`, `getQueueSize()`.
+- Exported types: `WebSocketClientOptions`, handler types, `WebSocketConstructor`, `Logger`.
+
+### Fixed
+- `restart()` left the client in "restart mode" forever, so a later `close()` reconnected anyway.
+- `close()` during a reconnect delay did not cancel the pending reconnect.
+- A second `connect()` leaked the previous socket.
+- `send()` while connecting threw and dropped the message.
+- No feedback when reconnect attempts were exhausted.
+- Type errors under `strict` (`tsc` failed on `getCurrentState()`).
+
+### Tooling
+- 120 tests (unit tests per module plus behavioural tests through the public API) with a deterministic mock WebSocket.
+- `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
+- Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
+- Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.
+- CI on Node 20/22/24. Codecov upload no longer fails the build when the token is missing.
+- `package.json` version synced with npm (it was 0.0.14 while npm had 0.0.15).
+
 ## [0.0.15] - 2025-10-29
 
 ### 🛠 Release workflow changes
 
-- Switched to tag-driven releases: CI publishes when a tag starting with `v` (e.g. `v0.0.15`) is pushed.
+- Releases are created by the manual **Release** workflow (`workflow_dispatch`), which publishes to npm and tags `vX.Y.Z`. (An earlier version of this entry described tag-push publishing, which was never implemented.)
 - The workflow no longer commits version bumps to the protected `master` branch. Version commits should be done via pull requests; releases are created from tags.
 - Documentation updated to reflect protected-branch policy and tag-based publishing.
 
@@ -98,24 +145,6 @@ This ensures `yarn` (Berry) is available in zsh shells without a separate global
 
 ## Future Roadmap
 
-### Planned for v0.1.0
-- [ ] Message queuing when disconnected
-- [ ] Connection pooling support
-- [ ] Heartbeat/ping-pong mechanism
-- [ ] Connection health monitoring
-- [ ] Performance metrics and monitoring
-- [ ] Browser and Node.js universal support
-- [ ] Multiple message format support (not just JSON)
-- [ ] Advanced reconnection strategies (exponential backoff with jitter)
-- [ ] Connection state persistence
-- [ ] WebSocket protocol negotiation helpers
-
-### Planned for v0.2.0
-- [ ] Plugin system for extensibility
-- [ ] Middleware support for message processing
-- [ ] Built-in message compression
-- [ ] Connection multiplexing
-- [ ] Advanced security features
-- [ ] Performance optimization
-- [ ] Memory usage optimization
-- [ ] Bundle size reduction
+- Multiple listeners per event (`addEventListener`-style API)
+- Pluggable serializer / deserializer
+- Optional reconnect on `online` / `visibilitychange` browser events
