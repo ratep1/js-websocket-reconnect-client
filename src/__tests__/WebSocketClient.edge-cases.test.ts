@@ -340,6 +340,68 @@ describe("statechange listeners that change the state", () => {
 	});
 });
 
+describe("user callbacks that throw", () => {
+	const boom = () => {
+		throw new Error("boom");
+	};
+
+	it.each([
+		["reconnectPolicy", { reconnectPolicy: boom }],
+		["backoff.delay", { backoff: { delay: boom } }],
+	])("%s: the client stops cleanly instead of staying open on a dead socket", async (_name, options) => {
+		const client = createClient(options);
+		const onClose = vi.fn();
+		client.on("close", onClose);
+		const ws = await connectOpen(client);
+		expect(() => ws.simulateClose(1006)).not.toThrow();
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(client.isConnected()).toBe(false);
+		expect(client.state).toMatchObject({
+			kind: "closed",
+			reason: "fatal",
+			error: { code: "RECONNECT_REJECTED", cause: new Error("boom") },
+		});
+	});
+
+	it("pingMessage: is logged and the connection stays up", async () => {
+		const client = createClient({ heartbeatInterval: 10, pingMessage: boom });
+		await connectOpen(client);
+		await vi.advanceTimersByTimeAsync(10);
+		expect(silentLogger.warn).toHaveBeenCalled();
+		expect(client.isConnected()).toBe(true);
+	});
+});
+
+describe("synthetic close events", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("are real CloseEvents where the global exists, plain objects otherwise", async () => {
+		class FakeCloseEvent extends Event {
+			code: number;
+			reason: string;
+			constructor(type: string, init: { code: number; reason: string }) {
+				super(type);
+				this.code = init.code;
+				this.reason = init.reason;
+			}
+		}
+		const client = createClient();
+		const onClose = vi.fn();
+		client.on("close", onClose);
+		await connectOpen(client);
+		vi.stubGlobal("CloseEvent", FakeCloseEvent);
+		client.restart();
+		const expected = { type: "close", code: 1000, reason: "Client restart", target: null };
+		expect(onClose.mock.calls[0]?.[0]).toBeInstanceOf(FakeCloseEvent);
+		expect(onClose.mock.calls[0]?.[0]).toMatchObject(expected);
+		vi.stubGlobal("CloseEvent", undefined);
+		client.restart();
+		expect(onClose.mock.calls[1]?.[0]).toMatchObject(expected);
+	});
+});
+
 describe("giving up", () => {
 	it.each(["close", "statechange"] as const)(
 		"does not report reconnectfailed when a %s listener already reconnected",

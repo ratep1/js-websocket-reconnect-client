@@ -19,7 +19,9 @@ export class TypedEmitter<Events extends object> {
 			this.listeners.set(type, set);
 		}
 		set.add(listener as Listener<never>);
-		return () => this.off(type, listener);
+		return () => {
+			this.listeners.get(type)?.delete(listener as Listener<never>);
+		};
 	}
 
 	/** Subscribe for one call. `off(type, listener)` with the same listener also cancels it. */
@@ -29,20 +31,25 @@ export class TypedEmitter<Events extends object> {
 			wrappers = new Map();
 			this.onceWrappers.set(type, wrappers);
 		}
-		const cancel = () => this.off(type, listener);
 		// Like `on()`, registering the same listener twice is a no-op.
-		if (wrappers.has(listener as Listener<never>)) return cancel;
+		const key = listener as Listener<never>;
+		const existing = wrappers.get(key);
+		// Removes only this one-shot registration, not an `on()` of the same function.
+		const remove = (wrapper: Listener<never>) => {
+			if (wrappers.get(key) === wrapper) wrappers.delete(key);
+			this.listeners.get(type)?.delete(wrapper);
+		};
+		if (existing) return () => remove(existing);
 		const wrapper: Listener<Events[K]> = (payload) => {
-			// Remove only this one-shot registration, not an `on()` of the same function.
-			wrappers.delete(listener as Listener<never>);
-			this.listeners.get(type)?.delete(wrapper as Listener<never>);
+			remove(wrapper as Listener<never>);
 			listener(payload);
 		};
-		wrappers.set(listener as Listener<never>, wrapper as Listener<never>);
+		wrappers.set(key, wrapper as Listener<never>);
 		this.on(type, wrapper);
-		return cancel;
+		return () => remove(wrapper as Listener<never>);
 	}
 
+	/** Remove `listener`, whether it was added with `on()`, `once()` or both. */
 	off<K extends keyof Events>(type: K, listener: Listener<Events[K]>): void {
 		const set = this.listeners.get(type);
 		set?.delete(listener as Listener<never>);

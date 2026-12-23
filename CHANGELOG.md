@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
 - `retryNumber` is the reconnect attempt that is scheduled or in progress. Inside a close handler it is already the number of the next attempt, and it is `0` once the client has given up (it used to stay at the maximum). Replace checks like `retryNumber >= max` with `on("reconnectfailed")` or `client.state.reason === "exhausted"`.
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
-- `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately. The same happens when `connect()` or `restart()` replaces a socket that `close()` is still closing; that event carries the code and reason given to `close()`.
+- `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately. The same happens when `connect()` or `restart()` replaces a socket that `close()` is still closing; that event carries the code and reason given to `close()`. Synthetic events have no `target` (`null`), so read the address from `client.url`.
 - Getters return `null` without a socket, and are typed accordingly (previously `any`).
 - `reconnect()` was removed. Use `connect()`, or `restart()` to replace a live connection. Automatic reconnects need no call.
 - The public `shouldClose` / `shouldRestart` fields were removed, and `webSocket` / `retryNumber` are now read-only getters (an assignment is ignored, or a `TypeError` in strict mode, which includes ES modules). `url`, `protocols` and `options` are `readonly` in the typings.
@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebSocketBinaryData` is now `BufferSource | Blob`, and `SharedArrayBuffer`-backed or detached (transferred) buffers are rejected with `SERIALIZE` instead of throwing. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 162 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
+- 167 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
 - Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.

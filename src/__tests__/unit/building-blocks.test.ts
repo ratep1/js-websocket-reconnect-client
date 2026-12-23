@@ -83,6 +83,35 @@ describe("TypedEmitter", () => {
 	});
 });
 
+describe("TypedEmitter: the same function in on() and once()", () => {
+	it("each unsubscribe function removes only its own registration; off() removes both", () => {
+		const emitter = new TypedEmitter<{ a: number }>(vi.fn());
+		const fn = vi.fn();
+
+		emitter.on("a", fn)();
+		const offOn = emitter.on("a", fn);
+		emitter.once("a", fn);
+		offOn();
+		emitter.emit("a", 1);
+		emitter.emit("a", 2);
+		expect(fn.mock.calls).toEqual([[1]]); // only the once()
+
+		fn.mockClear();
+		emitter.on("a", fn);
+		emitter.once("a", fn)();
+		emitter.emit("a", 3);
+		emitter.emit("a", 4);
+		expect(fn.mock.calls).toEqual([[3], [4]]); // only the on()
+
+		fn.mockClear();
+		emitter.once("a", fn);
+		emitter.off("a", fn);
+		emitter.emit("a", 5);
+		expect(fn).not.toHaveBeenCalled();
+		expect(emitter.listenerCount("a")).toBe(0);
+	});
+});
+
 describe("OutgoingQueue", () => {
 	it("is bounded", () => {
 		const queue = new OutgoingQueue(1, manualClock(), vi.fn());

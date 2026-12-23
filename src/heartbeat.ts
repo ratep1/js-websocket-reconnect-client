@@ -10,7 +10,8 @@ export interface HeartbeatOptions {
 }
 
 export interface HeartbeatCallbacks {
-	sendPing(message: string): void;
+	/** Called on every ping tick; the callback evaluates `ping`, so it can handle a throw. */
+	sendPing(ping: () => string): void;
 	onTimeout(): void;
 }
 
@@ -35,7 +36,7 @@ export class Heartbeat {
 		this.touch();
 		const { interval, ping } = this.options;
 		if (interval > 0 && ping) {
-			this.pingTimer = this.clock.setInterval(() => this.callbacks.sendPing(ping()), interval);
+			this.pingTimer = this.clock.setInterval(() => this.callbacks.sendPing(ping), interval);
 		}
 	}
 

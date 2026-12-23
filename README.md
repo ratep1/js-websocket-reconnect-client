@@ -112,7 +112,7 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 |---|---|
 | `open` | `Event` |
 | `message` | `{ data: In, event: MessageEvent }` |
-| `close` | `CloseEvent`. Synthetic when the socket is replaced before its own close event: `{ code: 1000, reason: "Client restart" }` for `restart()`, `{ code: 1006, reason: "Heartbeat timeout" }` for a heartbeat timeout, and the code and reason given to `close()` (default 1000) when `connect()` or `restart()` replaces a socket that is still closing. |
+| `close` | `CloseEvent`. Synthetic when the socket is replaced before its own close event: `{ code: 1000, reason: "Client restart" }` for `restart()`, `{ code: 1006, reason: "Heartbeat timeout" }` for a heartbeat timeout, and the code and reason given to `close()` (default 1000) when `connect()` or `restart()` replaces a socket that is still closing. Synthetic events have no `target`. |
 | `error` | `Event` |
 | `statechange` | `{ prev: ConnectionState, next: ConnectionState }` |
 | `reconnecting` | `{ attempt, delay }`, emitted after `close` when a retry is scheduled |

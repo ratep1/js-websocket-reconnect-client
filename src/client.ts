@@ -46,8 +46,13 @@ interface Waiter {
 
 const SOCKET_OPEN = 1;
 
+/** Reports a socket that was replaced before its own close event. It has no `target`. */
 function syntheticCloseEvent(code: number, reason: string): CloseEvent {
-	return { type: "close", code, reason, wasClean: false } as CloseEvent;
+	const init = { code, reason, wasClean: false };
+	// Node.js only has a global CloseEvent from version 23.
+	return typeof CloseEvent === "function"
+		? new CloseEvent("close", init)
+		: ({ type: "close", target: null, ...init } as CloseEvent);
 }
 
 function closedByClientError() {
@@ -105,7 +110,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				ping: !pingMessage ? undefined : typeof pingMessage === "function" ? pingMessage : () => pingMessage,
 			},
 			clock,
-			{ sendPing: (message) => this.sendPing(message), onTimeout: () => this.handleHeartbeatTimeout() },
+			{ sendPing: (ping) => this.sendPing(ping), onTimeout: () => this.handleHeartbeatTimeout() },
 		);
 	}
 
@@ -481,30 +486,46 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		const next = attempt + 1;
 		let announce: (() => void) | undefined;
 
-		if (!shouldReconnect || !reconnectPolicy(event, next)) {
+		// User callbacks: a throw must not leave the client in `open` on a dead socket.
+		let allowed = false;
+		let delay: number | null = null;
+		let callbackError: WebSocketClientError | undefined;
+		try {
+			allowed = shouldReconnect && reconnectPolicy(event, next);
+			if (allowed) delay = backoff.delay(next);
+		} catch (error) {
+			callbackError = new WebSocketClientError(
+				"RECONNECT_REJECTED",
+				`reconnectPolicy or backoff threw: ${toError(error).message}`,
+				{ cause: error },
+			);
+		}
+
+		if (callbackError) {
+			logger.error?.("[WebSocketClient]", callbackError.message);
+			this.stop("fatal", callbackError);
+		} else if (!allowed) {
 			this.stop("policy", new WebSocketClientError("RECONNECT_REJECTED", `Connection closed (code ${event.code})`));
+		} else if (delay === null) {
+			logger.warn?.(`[WebSocketClient] giving up after ${attempt} reconnect attempts`);
+			const error = new WebSocketClientError("RECONNECT_EXHAUSTED", "Reconnect attempts exhausted");
+			this.stop("exhausted", error);
+			announce = () => {
+				// A listener may already have called connect(): then the client has not given up.
+				if (this.current.kind === "closed" && this.current.error === error) {
+					this.emitter.emit("reconnectfailed", { attempts: attempt });
+				}
+			};
 		} else {
-			const delay = backoff.delay(next);
-			if (delay === null) {
-				logger.warn?.(`[WebSocketClient] giving up after ${attempt} reconnect attempts`);
-				const error = new WebSocketClientError("RECONNECT_EXHAUSTED", "Reconnect attempts exhausted");
-				this.stop("exhausted", error);
-				announce = () => {
-					// A listener may already have called connect(): then the client has not given up.
-					if (this.current.kind === "closed" && this.current.error === error) {
-						this.emitter.emit("reconnectfailed", { attempts: attempt });
-					}
-				};
-			} else {
-				const timer = clock.setTimeout(() => this.handleBackoffElapsed(timer), delay);
-				this.setState({ kind: "waiting", attempt: next, delay, until: clock.now() + delay, timer });
-				announce = () => {
-					// A close listener may already have called connect()/close().
-					if (this.current.kind === "waiting" && this.current.timer === timer) {
-						this.emitter.emit("reconnecting", { attempt: next, delay });
-					}
-				};
-			}
+			const wait = delay;
+			const timer = clock.setTimeout(() => this.handleBackoffElapsed(timer), wait);
+			this.setState({ kind: "waiting", attempt: next, delay: wait, until: clock.now() + wait, timer });
+			announce = () => {
+				// A close listener may already have called connect()/close().
+				if (this.current.kind === "waiting" && this.current.timer === timer) {
+					this.emitter.emit("reconnecting", { attempt: next, delay: wait });
+				}
+			};
 		}
 
 		this.resolveCloseWaiters();
@@ -645,13 +666,13 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		}
 	}
 
-	private sendPing(message: string): void {
+	private sendPing(ping: () => string): void {
 		const state = this.current;
 		if (state.kind !== "open") return;
 		try {
-			state.connection.socket.send(message);
+			state.connection.socket.send(ping());
 		} catch (error) {
-			this.debug("ping failed", error);
+			this.options.logger.warn?.("[WebSocketClient] ping failed:", error);
 		}
 	}
 
