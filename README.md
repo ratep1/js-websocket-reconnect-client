@@ -173,11 +173,14 @@ yarn install
 | Script | Description |
 |---|---|
 | `yarn test` / `yarn test:watch` / `yarn test:coverage` | Run the Vitest suite |
+| `yarn test:browser` / `yarn test:runtime` / `yarn test:mutation` | Real browsers, Node.js/Bun/Deno, mutation testing |
 | `yarn typecheck` | Type-check library, tests and examples |
 | `yarn check` / `yarn check:fix` | Biome lint + format check / auto-fix |
 | `yarn format` | Format with Biome |
 | `yarn build` | Build ESM, CJS, UMD and typings into `dist/` (tsdown) |
-| `yarn check:package` | Validate the packed package (publint, are-the-types-wrong) |
+| `yarn check:package` | Validate the built package (publint, are-the-types-wrong, ES2020 syntax, API report, typings, README examples) |
+| `yarn api:update` | Update the public API report after an API change |
+| `yarn run docs` | Generate the API docs into `temp/docs` |
 | `yarn size` | Check the bundle size budget (size-limit) |
 | `yarn publish:dry` | All checks plus `npm publish --dry-run` |
 
@@ -185,9 +188,7 @@ See [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release process and [exampl
 
 ## 🤝 Contributing
 
-1. Fork the repository and create a branch (`git switch -c feature/amazing-feature`)
-2. Make sure `yarn check && yarn typecheck && yarn test` pass
-3. Open a pull request against `main`
+Pull requests go to `develop`. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## 📄 License
 
