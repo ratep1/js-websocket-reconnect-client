@@ -147,11 +147,21 @@ describe("timeouts longer than a timer supports", () => {
 	beforeEach(() => void vi.useFakeTimers());
 	afterEach(() => void vi.useRealTimers());
 
-	it("sendAsync() keeps waiting", async () => {
-		const client = create();
+	// Passes the delay on as it is, like a user-supplied clock might.
+	const clock = {
+		now: () => Date.now(),
+		setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+		clearTimeout: (id: unknown) => clearTimeout(id as number),
+		setInterval: (fn: () => void, ms: number) => setInterval(fn, ms),
+		clearInterval: (id: unknown) => clearInterval(id as number),
+	};
+
+	it.each([2 ** 31, Number.POSITIVE_INFINITY])("sendAsync() with %d keeps waiting", async (timeout) => {
+		const client = create({ clock });
 		const settled = vi.fn();
-		const sent = client.sendAsync("x", { timeout: Number.POSITIVE_INFINITY });
+		const sent = client.sendAsync("x", { timeout });
 		sent.then(settled, settled);
+		expect(vi.getTimerCount()).toBe(Number.isFinite(timeout) ? 1 : 0);
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(settled).not.toHaveBeenCalled();
 		client.connect().catch(() => {});
@@ -159,17 +169,19 @@ describe("timeouts longer than a timer supports", () => {
 		await expect(sent).resolves.toBeUndefined();
 	});
 
-	it("shutdown() waits for the close event", async () => {
-		const client = create();
+	it.each([2 ** 31, Number.POSITIVE_INFINITY])("shutdown(%d) waits for the close event", async (timeout) => {
+		const client = create({ clock });
 		client.connect().catch(() => {});
 		MockWebSocket.last.simulateOpen();
 		const done = vi.fn();
-		void client.shutdown(2 ** 31).then(done);
+		void client.shutdown(timeout).then(done);
+		expect(vi.getTimerCount()).toBe(Number.isFinite(timeout) ? 1 : 0);
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(done).not.toHaveBeenCalled();
 		MockWebSocket.last.simulateClose(1000);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(done).toHaveBeenCalledOnce();
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });
 

@@ -222,14 +222,16 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		this.closeGracefully(first, second as string | undefined);
 	}
 
-	/** `close()`, then wait for the close event (at most `timeout` ms). */
+	/** `close()`, then wait for the close event (at most `timeout` ms; `Infinity` = no limit). */
 	shutdown(timeout = 5000): Promise<void> {
 		const hasSocket = connectionOf(this.current) !== undefined;
 		const done = hasSocket
 			? new Promise<void>((resolve) => {
-					const timer = this.options.clock.setTimeout(resolve, timeout);
+					const { clock } = this.options;
+					const limited = timeout !== Number.POSITIVE_INFINITY;
+					const timer = limited && clock.setTimeout(resolve, Math.min(timeout, MAX_DELAY));
 					this.closeWaiters.push(() => {
-						this.options.clock.clearTimeout(timer);
+						if (limited) clock.clearTimeout(timer);
 						resolve();
 					});
 				})

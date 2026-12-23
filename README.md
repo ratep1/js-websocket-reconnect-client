@@ -156,7 +156,7 @@ Any number of listeners can subscribe. A listener that throws is logged and does
 |---|---|
 | `connect({ signal }?): Promise<void>` | Resolves on open and rejects (`CONNECT_FAILED`) if this attempt fails. Joins an attempt that is already in progress. The `signal` only stops the waiting, not the connection. Ignoring the promise is safe. |
 | `close(code?, reason?)` | Closes without reconnecting. Buffered messages and pending promises reject with `CLOSED_BY_CLIENT`. `connect()` works again afterwards. |
-| `shutdown(timeout = 5000)` | `close()`, then waits for the close event. |
+| `shutdown(timeout = 5000)` | `close()`, then waits for the close event, at most `timeout` ms (`Infinity`: no limit). |
 | `restart()` | Replaces the socket and connects immediately. |
 | `state` | `ConnectionState`: `{ kind: "idle" \| "connecting" \| "open" \| "waiting" \| "closing" \| "closed", ... }` |
 | `isConnected()`, `isConnecting()`, `retryNumber`, `getQueueSize()` | Shortcuts. |
@@ -167,7 +167,7 @@ Any number of listeners can subscribe. A listener that throws is logged and does
 | Method | Description |
 |---|---|
 | `send(data): boolean` | Sends, or buffers while offline. The message is encoded immediately. Returns `false` if it was dropped (unserializable, queue full), including after `close()` and once the client stopped reconnecting (see `state.error`). |
-| `sendAsync(data, { timeout = 10000, signal }?)` | Resolves once the message is handed to the socket. Rejects immediately after `close()` or once the client stopped reconnecting. |
+| `sendAsync(data, { timeout = 10000, signal }?)` | Resolves once the message is handed to the socket. A `timeout` of `0` or `Infinity` waits without a limit. Rejects immediately after `close()` or once the client stopped reconnecting. |
 
 ### Errors
 
