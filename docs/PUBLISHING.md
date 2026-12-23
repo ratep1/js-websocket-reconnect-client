@@ -34,7 +34,7 @@ yarn publish:beta             # beta dist-tag
 yarn publish:next             # next dist-tag
 ```
 
-After a manual publish, tag the commit and push the tag (`git tag -a v0.1.0 -m "Release v0.1.0" && git push origin v0.1.0`), and merge the version bump to `main` via a PR.
+After a manual publish, commit the version bump on a release branch, tag **that** commit and push both (`git switch -c release/v0.1.0 && git commit -am "chore(release): v0.1.0" && git tag -a v0.1.0 -m "Release v0.1.0" && git push origin release/v0.1.0 v0.1.0`), then merge the branch to `main` via a PR without squashing, so the tagged commit ends up on `main`.
 
 `prepublishOnly` runs `clean → check → typecheck → test → build → check:package → size`. The publish scripts run it once explicitly, then call `npm publish --ignore-scripts` so it doesn't run twice.
 

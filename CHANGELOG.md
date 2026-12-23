@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After the client stops reconnecting (`closed` with reason `exhausted`, `policy` or `fatal`), `send()` returns `false` and `sendAsync()` rejects with the stored `state.error` instead of buffering messages nobody will deliver. `connect()` re-enables sending.
 - `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
-- `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately.
+- `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately. The same happens when `connect()` or `restart()` replaces a socket that `close()` is still closing; that event carries the code and reason given to `close()`.
 - Serialization errors reject with `WebSocketClientError` (`code: "SERIALIZE"`, `cause`: the original `TypeError`).
 - Getters return `null` without a socket, and are typed accordingly (previously `any`).
 - The public `shouldClose` / `shouldRestart` fields were removed.
@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebSocketBinaryData` is now `BufferSource | Blob`. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 143 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
+- 145 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
 - Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.

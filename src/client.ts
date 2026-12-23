@@ -184,6 +184,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	/**
 	 * Open the connection. Resolves on open; rejects if this attempt fails (reconnects continue
 	 * in the background). Joins an attempt in progress; resolves immediately when already open.
+	 * Called while a `close()` is still in progress, it replaces that socket at once and reports
+	 * a synthetic `close` with the code and reason given to `close()`.
 	 * Ignoring the promise never causes an unhandled rejection.
 	 */
 	connect(options: ConnectOptions = {}): Promise<void> {
@@ -232,8 +234,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	}
 
 	/**
-	 * Replace the socket and connect again immediately. Listeners get a synthetic `close`
-	 * (code 1000, reason "Client restart") for the replaced socket.
+	 * Replace the socket and connect again immediately. Listeners get a synthetic `close` for the
+	 * replaced socket: code 1000, reason "Client restart", or the code and reason given to
+	 * `close()` if the socket was already being closed.
 	 */
 	restart(): void {
 		this.replaceConnection(syntheticCloseEvent(1000, "Client restart"));
@@ -433,8 +436,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		const closeEvent = state.kind === "closing" ? syntheticCloseEvent(state.code ?? 1000, state.reason ?? "") : event;
 		this.startAttempt(0);
 		if (!hadSocket) return;
-		if (closeEvent) this.emitter.emit("close", closeEvent);
 		this.resolveCloseWaiters();
+		if (closeEvent) this.emitter.emit("close", closeEvent);
 	}
 
 	private closeGracefully(code?: number, reason?: string): void {
@@ -490,8 +493,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			}
 		}
 
-		this.emitter.emit("close", event);
 		this.resolveCloseWaiters();
+		this.emitter.emit("close", event);
 		announce?.();
 	}
 
@@ -550,8 +553,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 		if (state.kind === "closing") {
 			this.setState({ kind: "closed", reason: "client" });
-			this.emitter.emit("close", event);
 			this.resolveCloseWaiters();
+			this.emitter.emit("close", event);
 			return;
 		}
 		if (state.kind === "connecting") {
@@ -651,6 +654,10 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		}
 	}
 
+	/**
+	 * Resolves the `shutdown()` calls made so far. Called before emitting `close`, so a `close`
+	 * listener that calls `shutdown()` again waits for the next close instead of resolving at once.
+	 */
 	private resolveCloseWaiters(): void {
 		const waiters = this.closeWaiters;
 		this.closeWaiters = [];

@@ -283,6 +283,36 @@ describe("connect() or restart() while closing", () => {
 		expect(done).toHaveBeenCalled();
 	});
 
+	it("shutdown() called from a close listener waits for the new socket's close", async () => {
+		const client = createClient();
+		await connectOpen(client);
+		const done = vi.fn();
+		let called = false;
+		client.on("close", () => {
+			if (called) return;
+			called = true;
+			void client.shutdown(5000).then(done);
+		});
+		client.restart();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.state.kind).toBe("closing");
+		expect(done).not.toHaveBeenCalled();
+		MockWebSocket.last.simulateClose(1000);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(done).toHaveBeenCalled();
+	});
+
+	it("restart() after close() reports the close() code, not Client restart", async () => {
+		const client = createClient();
+		const onClose = vi.fn();
+		client.on("close", onClose);
+		await connectOpen(client);
+		client.close(4000, "bye");
+		client.restart();
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onClose.mock.calls[0]?.[0]).toMatchObject({ code: 4000, reason: "bye" });
+	});
+
 	it("restart() while waiting emits no close (there is no socket)", async () => {
 		const client = createClient({ backoffBase: 1000 });
 		const ws = await connectOpen(client);
