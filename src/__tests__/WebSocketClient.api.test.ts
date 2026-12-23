@@ -49,6 +49,24 @@ describe("exports", () => {
 	});
 });
 
+describe("0.0.15 compatibility", () => {
+	// Removing a member released in 0.0.15 is a breaking change: list it in the CHANGELOG, then here.
+	const released = [
+		...["url", "protocols", "options", "webSocket", "retryNumber"],
+		...["onOpen", "onMessage", "onClose", "onError"],
+		...["addOnOpenHandler", "addOnMessageHandler", "addOnCloseHandler", "addOnErrorHandler"],
+		...["getCurrentState", "getBinaryType", "getBufferedAmount", "getExtensions", "getProtocol", "getUrl"],
+		...["connect", "send", "restart", "close"],
+	];
+	const removed = ["shouldClose", "shouldRestart", "reconnect"];
+
+	it("keeps every released public member except the documented removals", () => {
+		const client = new WebSocketClient(URL, "chat");
+		expect(released.filter((name) => !(name in client))).toEqual([]);
+		expect(removed.filter((name) => name in client)).toEqual([]);
+	});
+});
+
 describe("state machine", () => {
 	it("walks idle → connecting → open → waiting → connecting → open → closing → closed", async () => {
 		const client = createClient({ backoffBase: 100 });

@@ -7,7 +7,6 @@ export type {
 	ErrorHandler,
 	EventHandler,
 	MessageHandler,
-	ReconnectFailedHandler,
 	SendAsyncOptions,
 } from "./client";
 export type { Clock, TimerHandle } from "./clock";

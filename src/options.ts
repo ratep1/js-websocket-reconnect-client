@@ -47,8 +47,6 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 	reconnectRetryTimeout?: number;
 	/** Shorthand: `false` selects `rawCodec()`. Ignored when `codec` is set. Default: `true`. */
 	parsedMessage?: boolean;
-	/** @deprecated Use `reconnectPolicy`. */
-	shouldReconnectOnClose?: (event: CloseEvent) => boolean;
 
 	/** Messages buffered while not connected. `0` disables buffering. Default: `100`. */
 	maxQueueSize?: number;
@@ -131,7 +129,6 @@ export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out>
 	if (given.reconnectRetryTimeout === 0 && given.backoffBase === undefined && given.backoff === undefined) {
 		flat.shouldReconnect = false;
 	}
-	const legacyPolicy = given.shouldReconnectOnClose;
 
 	return {
 		...flat,
@@ -143,7 +140,7 @@ export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out>
 				jitter: flat.backoffJitter,
 				maxAttempts: flat.reconnectRetryMaxNumber,
 			}),
-		reconnectPolicy: given.reconnectPolicy ?? (legacyPolicy ? (event) => legacyPolicy(event) : () => true),
+		reconnectPolicy: given.reconnectPolicy ?? (() => true),
 		codec: given.codec ?? (flat.parsedMessage ? jsonCodec<In, Out>() : rawCodec<In, Out>()),
 		WebSocketImpl: given.WebSocketImpl,
 		binaryType: given.binaryType,

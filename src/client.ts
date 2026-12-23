@@ -15,7 +15,6 @@ export type EventHandler = (event: Event) => void;
 export type MessageHandler = (message: any, event: MessageEvent) => void;
 export type CloseHandler = (event: CloseEvent) => void;
 export type ErrorHandler = (event: Event) => void;
-export type ReconnectFailedHandler = (attempts: number) => void;
 
 export interface ClientEvents<In = unknown> {
 	open: Event;
@@ -212,11 +211,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		this.closeGracefully(first, second as string | undefined);
 	}
 
-	/** @deprecated Use `close()`. */
-	closePermanently(code?: number, reason?: string): void {
-		this.closeGracefully(code, reason);
-	}
-
 	/** `close()`, then wait for the close event (at most `timeout` ms). */
 	shutdown(timeout = 5000): Promise<void> {
 		const hasSocket = connectionOf(this.current) !== undefined;
@@ -338,7 +332,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		message: new HandlerSlot<MessageHandler>(),
 		close: new HandlerSlot<CloseHandler>(),
 		error: new HandlerSlot<ErrorHandler>(),
-		reconnectFailed: new HandlerSlot<ReconnectFailedHandler>(),
 	};
 
 	/** @deprecated Use `on("open")`. */
@@ -373,14 +366,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		this.slots.error.set(handler, (h) => this.on("error", h));
 	}
 
-	/** @deprecated Use `on("reconnectfailed")`. */
-	get onReconnectFailed(): ReconnectFailedHandler | undefined {
-		return this.slots.reconnectFailed.current;
-	}
-	set onReconnectFailed(handler: ReconnectFailedHandler | undefined) {
-		this.slots.reconnectFailed.set(handler, (h) => this.on("reconnectfailed", ({ attempts }) => h(attempts)));
-	}
-
 	/** @deprecated Use `on("open", …)`. Replaces the previously set handler. */
 	addOnOpenHandler = (handler?: EventHandler) => {
 		if (handler) this.onOpen = handler;
@@ -396,10 +381,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	/** @deprecated Use `on("error", …)`. Replaces the previously set handler. */
 	addOnErrorHandler = (handler?: ErrorHandler) => {
 		if (handler) this.onError = handler;
-	};
-	/** @deprecated Use `on("reconnectfailed", …)`. Replaces the previously set handler. */
-	addOnReconnectFailedHandler = (handler?: ReconnectFailedHandler) => {
-		if (handler) this.onReconnectFailed = handler;
 	};
 
 	// ── State machine ─────────────────────────────────────────────────────────

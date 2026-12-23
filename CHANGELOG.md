@@ -12,9 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
 - `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately. The same happens when `connect()` or `restart()` replaces a socket that `close()` is still closing; that event carries the code and reason given to `close()`.
-- Serialization errors reject with `WebSocketClientError` (`code: "SERIALIZE"`, `cause`: the original `TypeError`).
 - Getters return `null` without a socket, and are typed accordingly (previously `any`).
-- The public `shouldClose` / `shouldRestart` fields were removed.
+- `reconnect()` was removed. Use `connect()`, or `restart()` to replace a live connection. Automatic reconnects need no call.
+- The public `shouldClose` / `shouldRestart` fields were removed, and `webSocket` / `retryNumber` are now read-only getters (assigning to them throws). `url`, `protocols` and `options` are `readonly` in the typings.
 - CommonJS typings now use `export =` (`dist/index.d.cts`), matching the runtime `module.exports = WebSocketClient`.
 
 ### Architecture
@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generic `WebSocketClient<In, Out>` with typed messages.
 - All rejections are `WebSocketClientError` with a `code`.
 - `AbortSignal` for `connect({ signal })` and `sendAsync(data, { signal })`.
-- `addOnXHandler`, the `onX` properties, `close(boolean, …)`, `closePermanently()`, `reconnectRetryTimeout` and `shouldReconnectOnClose` are deprecated (removed in 1.0).
+- `addOnXHandler`, the `onX` properties, `close(boolean)` and `reconnectRetryTimeout` are deprecated (removed in 1.0).
 - ESM build: named exports. CJS/UMD build: the class itself, with helpers as statics.
 
 ### Added
@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Heartbeat: `pingMessage` every `heartbeatInterval` ms, and a reconnect after `heartbeatTimeout` ms without any received message. The two work independently.
 - `WebSocketImpl`, so the client works in Node.js without a global `WebSocket`. It is typed structurally (`WebSocketLike`), so the `ws` class is accepted without a cast. Also `binaryType`, `logger`, `errorPolicy`.
 - `resetBackoffAfter` (default 5000 ms): the reconnect attempt counter only resets once a connection has stayed open that long, so a server that accepts and immediately drops still backs off and eventually exhausts the attempts.
-- `addOnReconnectFailedHandler()`, `shutdown()`, `closePermanently()`, `isConnected()`, `isConnecting()`, `getQueueSize()`.
+- `shutdown()`, `isConnected()`, `isConnecting()`, `getQueueSize()`.
 - Exported types: `WebSocketClientOptions`, handler types, `WebSocketConstructor`, `WebSocketLike`, `Logger`.
 
 ### Fixed

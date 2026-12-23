@@ -233,17 +233,17 @@ describe("automatic reconnect", () => {
 		expect(MockWebSocket.instances).toHaveLength(2);
 	});
 
-	it("gives up after reconnectRetryMaxNumber and calls onReconnectFailed", async () => {
+	it("gives up after reconnectRetryMaxNumber and emits reconnectfailed", async () => {
 		const onReconnectFailed = vi.fn();
 		const client = createClient({ backoffBase: 10, reconnectRetryMaxNumber: 3 });
-		client.addOnReconnectFailedHandler(onReconnectFailed);
+		client.on("reconnectfailed", onReconnectFailed);
 		void client.connect();
 		for (let i = 0; i < 4; i++) {
 			MockWebSocket.last.simulateFailure();
 			await vi.advanceTimersByTimeAsync(10_000);
 		}
 		expect(MockWebSocket.instances).toHaveLength(4);
-		expect(onReconnectFailed).toHaveBeenCalledWith(3);
+		expect(onReconnectFailed).toHaveBeenCalledWith({ attempts: 3 });
 	});
 
 	it("treats reconnectRetryMaxNumber 0 as unlimited", async () => {
@@ -276,8 +276,8 @@ describe("automatic reconnect", () => {
 		expect(MockWebSocket.instances).toHaveLength(1);
 	});
 
-	it("respects shouldReconnectOnClose", async () => {
-		const client = createClient({ backoffBase: 10, shouldReconnectOnClose: (event) => event.code < 4000 });
+	it("respects reconnectPolicy", async () => {
+		const client = createClient({ backoffBase: 10, reconnectPolicy: (event) => event.code < 4000 });
 		let ws = await connectOpen(client);
 		ws.simulateClose(1006);
 		await vi.advanceTimersByTimeAsync(10);
@@ -348,15 +348,6 @@ describe("close()", () => {
 		await connectOpen(client);
 		expect(client.isConnected()).toBe(true);
 		expect(client.send("again")).toBe(true);
-	});
-
-	it("closePermanently() is an alias", async () => {
-		const client = createClient({ backoffBase: 10 });
-		const ws = await connectOpen(client);
-		client.closePermanently();
-		ws.simulateClose(1000);
-		await vi.advanceTimersByTimeAsync(60_000);
-		expect(MockWebSocket.instances).toHaveLength(1);
 	});
 
 	it("close(true) restarts (legacy)", async () => {

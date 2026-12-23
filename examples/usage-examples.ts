@@ -27,11 +27,11 @@ const advanced = new WebSocketClient(ECHO_URL, undefined, {
 	heartbeatInterval: 5_000,
 	heartbeatTimeout: 15_000, // reconnect if nothing is received for 15s
 	pingMessage: () => JSON.stringify({ type: "ping", at: Date.now() }),
-	shouldReconnectOnClose: (event) => event.code < 4000, // 4xxx = app-level "go away"
+	reconnectPolicy: (event) => event.code < 4000, // 4xxx = app-level "go away"
 	debug: true,
 });
 
-advanced.addOnReconnectFailedHandler((attempts) => console.error(`gave up after ${attempts} attempts`));
+advanced.on("reconnectfailed", ({ attempts }) => console.error(`gave up after ${attempts} attempts`));
 
 // Buffered until the socket opens
 advanced.send({ type: "hello" });

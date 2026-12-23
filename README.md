@@ -102,7 +102,7 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `WebSocketImpl` | global `WebSocket` | WebSocket constructor, e.g. from `ws`. Any class matching `WebSocketLike` works without a cast. |
 | `clock` | global timers | `{ now, setTimeout, clearTimeout, setInterval, clearInterval }`. |
 | `logger` / `debug` | `console` / `false` | Warnings and errors, plus lifecycle logs when `debug` is on. |
-| `reconnectRetryTimeout`, `shouldReconnectOnClose` | – | **Deprecated** aliases for `backoffBase` and `reconnectPolicy`. |
+| `reconnectRetryTimeout` | – | **Deprecated** alias for `backoffBase`; `0` disables reconnecting. |
 
 ## 📚 API
 
@@ -153,7 +153,7 @@ try {
 
 ### Deprecated: removed in 1.0
 
-`addOnOpenHandler` / `addOnMessageHandler` / `addOnCloseHandler` / `addOnErrorHandler` / `addOnReconnectFailedHandler` and the `onOpen` / `onMessage` / `onClose` / `onError` / `onReconnectFailed` properties still work. Each holds one handler, and setting a new one replaces it. Use `on()` instead. `close(true)` → `restart()`. `close(false, code, reason)` and `closePermanently()` → `close(code, reason)`.
+`addOnOpenHandler` / `addOnMessageHandler` / `addOnCloseHandler` / `addOnErrorHandler` and the `onOpen` / `onMessage` / `onClose` / `onError` properties still work. Each holds one handler, and setting a new one replaces it. Use `on()` instead. `close(true)` → `restart()`. `close(false, code, reason)` → `close(code, reason)`.
 
 ## 🧪 Development
 
