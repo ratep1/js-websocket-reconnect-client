@@ -11,7 +11,7 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 The dist-tag follows the version: `1.2.3` → `latest`, `1.2.3-beta.1` → `beta`. To force a version, add `Release-As: 0.2.0-beta.1` to the body of a commit that reaches `main`.
 
-**If publishing fails** after the tag was created: fix the cause (for example the npm credentials), then run **Actions → Release → Run workflow** with `tag: vX.Y.Z` and `dry_run` off. Targets that already have the version are skipped. With `dry_run` on (the default) it only builds, checks and lists the package.
+**If publishing fails** after the tag was created: fix the cause (for example the npm credentials), then run **Actions → Release → Run workflow**, choose the tag `vX.Y.Z` under "Use workflow from", and turn `dry_run` off. Targets that already have the version are skipped. The run uses the workflow file from that tag, so if the workflow itself is broken, release a new version instead. With `dry_run` on (the default) it only builds, checks and lists the package, from any branch.
 
 **0.1.0:** the generated section goes above the handwritten "0.1.0 in detail" section, which stays as the migration guide.
 
@@ -22,7 +22,7 @@ The dist-tag follows the version: `1.2.3` → `latest`, `1.2.3-beta.1` → `beta
 | npm trusted publisher | npmjs.com → package → Settings → Trusted publisher: GitHub Actions, `ratep1/js-websocket-reconnect-client`, workflow `release.yml` | After the first release that used it, delete the `NPM_TOKEN` secret |
 | CI on release PRs (optional) | Secret `RELEASE_PLEASE_TOKEN`: fine-grained PAT for this repository with contents, issues and pull requests write. PRs opened with the default token do not trigger CI | |
 | JSR | jsr.io: create the scope `@ratep1` and the package `js-websocket-reconnect-client`, link this repository | Repository variable `JSR_PUBLISH=true` |
-| API docs on GitHub Pages | Settings → Pages → Source: GitHub Actions | Repository variable `DOCS_PAGES=true` |
+| API docs on GitHub Pages | Settings → Pages → Source: GitHub Actions. To allow manual runs on a tag, also add the tag rule `v*` in Settings → Environments → `github-pages` | Repository variable `DOCS_PAGES=true` |
 | Preview package for every PR | Install the [pkg.pr.new](https://github.com/apps/pkg-pr-new) GitHub App | Repository variable `PKG_PR_NEW=true` |
 | Private vulnerability reports | Settings → Advanced Security → Private vulnerability reporting | |
 

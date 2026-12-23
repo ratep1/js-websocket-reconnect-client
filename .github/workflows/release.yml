@@ -2,7 +2,8 @@ name: Release
 
 # push to main: release-please keeps a release PR open (version bump + changelog). Merging that PR
 # creates the tag and the GitHub release, and the jobs below publish that tag.
-# Run manually to publish an existing tag again after a failure, or for a dry run.
+# After a failed publish, run it again by hand on the tag: "Use workflow from" > Tags > vX.Y.Z, dry run off.
+# On a branch only a dry run is allowed. The code that runs is always the commit of the run itself.
 #
 # npm trusted publishing is tied to this file name: do not rename it or move the npm job elsewhere.
 on:
@@ -10,10 +11,6 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Existing tag to publish, e.g. v0.1.0 (empty: the selected branch, dry run only)"
-        required: false
-        type: string
       dry_run:
         description: "Dry run (build and pack, publish nothing)"
         required: false
@@ -37,6 +34,7 @@ jobs:
     outputs:
       created: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       # PRs opened with GITHUB_TOKEN do not trigger CI; set RELEASE_PLEASE_TOKEN (a fine-grained PAT) for that.
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
@@ -52,26 +50,10 @@ jobs:
     permissions:
       contents: read
     outputs:
-      ref: ${{ steps.ref.outputs.ref }}
       dist_tag: ${{ steps.meta.outputs.dist_tag }}
     steps:
-      - name: Choose what to publish
-        id: ref
-        env:
-          TAG: ${{ needs.release-please.outputs.tag || inputs.tag }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          if [ -n "$TAG" ]; then
-            echo "ref=refs/tags/$TAG" >> "$GITHUB_OUTPUT"
-          elif [ "$DRY_RUN" = "true" ]; then
-            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Set the tag to publish"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.ref.outputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -79,16 +61,19 @@ jobs:
       - name: Check the version and choose the npm dist-tag
         id: meta
         env:
-          REF: ${{ steps.ref.outputs.ref }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+          TAG: ${{ needs.release-please.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           version=$(node -p "require('./package.json').version")
-          case "$REF" in
-            refs/tags/*)
-              if [ "$REF" != "refs/tags/v$version" ]; then
-                echo "::error::$REF does not match package.json version $version"
-                exit 1
-              fi ;;
-          esac
+          if [ "$DRY_RUN" != "true" ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::Publishing v$version needs a run on the tag v$version, not '${TAG:-a branch}'"
+            exit 1
+          fi
+          if [ -n "$RELEASE_SHA" ] && [ "$RELEASE_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG is $RELEASE_SHA, not the commit of this run. Run this workflow on the tag."
+            exit 1
+          fi
           # 1.2.3 -> latest, 1.2.3-beta.1 -> beta, 1.2.3-0 -> next
           dist_tag=$(node -p "const pre = process.argv[1].split('-')[1]; pre ? (pre.match(/^[a-z]+/i)?.[0] ?? 'next') : 'latest'" "$version")
           echo "dist_tag=$dist_tag" >> "$GITHUB_OUTPUT"
@@ -144,7 +129,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pack.outputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -161,7 +145,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.pack.outputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
