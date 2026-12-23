@@ -340,6 +340,40 @@ describe("statechange listeners that change the state", () => {
 	});
 });
 
+describe("giving up", () => {
+	it.each(["close", "statechange"] as const)(
+		"does not report reconnectfailed when a %s listener already reconnected",
+		async (type) => {
+			const client = createClient({ backoffBase: 10, reconnectRetryMaxNumber: 1 });
+			const failed = vi.fn();
+			client.on("reconnectfailed", failed);
+			client.on(type, () => {
+				if (client.state.kind === "closed") void client.connect();
+			});
+			void client.connect();
+			MockWebSocket.last.simulateFailure();
+			await vi.advanceTimersByTimeAsync(10);
+			MockWebSocket.last.simulateFailure();
+			expect(client.state.kind).toBe("connecting");
+			expect(failed).not.toHaveBeenCalled();
+		},
+	);
+
+	it("retryNumber is the next attempt inside close listeners, and 0 after giving up", async () => {
+		const client = createClient({ backoffBase: 10, backoffMax: 10, reconnectRetryMaxNumber: 2 });
+		const seen: number[] = [];
+		client.on("close", () => seen.push(client.retryNumber));
+		void client.connect();
+		for (let i = 0; i < 3; i++) {
+			MockWebSocket.last.simulateFailure();
+			await vi.advanceTimersByTimeAsync(10);
+		}
+		expect(seen).toEqual([1, 2, 0]);
+		expect(client.retryNumber).toBe(0);
+		expect(client.state).toMatchObject({ kind: "closed", reason: "exhausted" });
+	});
+});
+
 describe("sending after the client gave up", () => {
 	it("send() returns false and sendAsync() rejects with the stop reason", async () => {
 		const client = createClient({ backoffBase: 1, reconnectRetryMaxNumber: 1 });

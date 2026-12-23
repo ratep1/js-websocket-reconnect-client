@@ -135,7 +135,10 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return connectionOf(this.current)?.socket ?? this.lastSocket;
 	}
 
-	/** Reconnect attempt in progress (0 for the initial / manual attempt and while open). */
+	/**
+	 * Reconnect attempt that is scheduled or in progress; 0 for the initial / manual attempt, while
+	 * open and once closed. To detect giving up, use `on("reconnectfailed")` or `state.reason`.
+	 */
 	get retryNumber(): number {
 		return this.current.kind === "connecting" || this.current.kind === "waiting" ? this.current.attempt : 0;
 	}
@@ -484,8 +487,14 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			const delay = backoff.delay(next);
 			if (delay === null) {
 				logger.warn?.(`[WebSocketClient] giving up after ${attempt} reconnect attempts`);
-				this.stop("exhausted", new WebSocketClientError("RECONNECT_EXHAUSTED", "Reconnect attempts exhausted"));
-				announce = () => this.emitter.emit("reconnectfailed", { attempts: attempt });
+				const error = new WebSocketClientError("RECONNECT_EXHAUSTED", "Reconnect attempts exhausted");
+				this.stop("exhausted", error);
+				announce = () => {
+					// A listener may already have called connect(): then the client has not given up.
+					if (this.current.kind === "closed" && this.current.error === error) {
+						this.emitter.emit("reconnectfailed", { attempts: attempt });
+					}
+				};
 			} else {
 				const timer = clock.setTimeout(() => this.handleBackoffElapsed(timer), delay);
 				this.setState({ kind: "waiting", attempt: next, delay, until: clock.now() + delay, timer });
