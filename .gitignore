@@ -97,3 +97,5 @@ dist
 # Temporary folders
 tmp/
 temp/
+# Mutation testing report
+reports/
