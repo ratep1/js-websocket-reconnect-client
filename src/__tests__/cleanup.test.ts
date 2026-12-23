@@ -219,6 +219,64 @@ describe("listeners that act before the retry events", () => {
 	});
 });
 
+describe("events caused by listeners", () => {
+	it("reach every listener in the order they happened", () => {
+		const client = create({ backoffBase: 100 });
+		const events: string[] = [];
+		client.on("statechange", ({ next }) => {
+			if (next.kind === "waiting") client.close();
+		});
+		client.on("statechange", ({ prev, next }) => events.push(`${prev.kind} > ${next.kind}`));
+		client.on("close", () => events.push("close"));
+		open(client).simulateFailure();
+		expect(events.slice(2)).toEqual(["open > waiting", "waiting > closed", "close"]);
+		expect(client.state.kind).toBe("closed");
+	});
+
+	it("wait for the other listeners, across event types", () => {
+		const client = create();
+		const events: string[] = [];
+		open(client);
+		client.on("close", () => void client.connect());
+		client.on("statechange", ({ next }) => events.push(next.kind));
+		client.on("close", () => events.push("close"));
+		MockWebSocket.last.simulateFailure();
+		expect(events).toEqual(["waiting", "close", "connecting"]);
+	});
+
+	it("are still delivered after a listener threw and the logger threw too", () => {
+		const client = create({
+			logger: {
+				error: () => {
+					throw new Error("logger");
+				},
+			},
+		});
+		client.once("statechange", () => {
+			throw new Error("listener");
+		});
+		expect(() => client.restart()).toThrow("logger");
+		const listener = vi.fn();
+		client.on("statechange", listener);
+		client.close();
+		expect(listener).toHaveBeenCalled();
+	});
+});
+
+describe("debug", () => {
+	it("logs each state change once, and nothing when off", () => {
+		const debug = vi.fn();
+		open(create({ debug: true, logger: { debug } }));
+		expect(debug.mock.calls).toEqual([
+			["[WebSocketClient ws://x] idle → connecting"],
+			["[WebSocketClient ws://x] connecting → open"],
+		]);
+		debug.mockClear();
+		open(create({ logger: { debug } }));
+		expect(debug).not.toHaveBeenCalled();
+	});
+});
+
 describe("once()", () => {
 	it("registers the same listener once, can be cancelled, and can be added again after firing", () => {
 		const client = create({ backoffBase: 100 });

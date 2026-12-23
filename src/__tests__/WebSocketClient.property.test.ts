@@ -99,7 +99,15 @@ describe("client under random sequences of events", () => {
 						});
 					}
 
+					// Registered last, after the listeners that change the state.
+					let seen = client.state;
+					client.on("statechange", ({ prev, next }) => {
+						if (JSON.stringify(prev) !== JSON.stringify(seen)) violations.push(`${seen.kind}, then from ${prev.kind}`);
+						seen = next;
+					});
+
 					const check = () => {
+						expect(seen, "the last statechange is the current state").toEqual(client.state);
 						expect(violations).toEqual([]);
 						const live = MockWebSocket.instances.filter((ws) => ws.readyState <= MockWebSocket.OPEN);
 						expect(live.length, "more than one live socket").toBeLessThanOrEqual(1);

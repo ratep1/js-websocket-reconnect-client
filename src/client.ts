@@ -733,7 +733,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		for (const waiter of waiters) waiter();
 	}
 
-	private debug(message: string, data?: unknown): void {
-		if (this.options.debug) this.options.logger.debug?.(`[WebSocketClient ${this.url}] ${message}`, data);
+	private debug(message: string): void {
+		if (this.options.debug) this.options.logger.debug?.(`[WebSocketClient ${this.url}] ${message}`);
 	}
 }

@@ -107,7 +107,7 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `binaryType` | – | Applied to every new socket. |
 | `WebSocketImpl` | global `WebSocket` | WebSocket constructor, e.g. from `ws`. Any class matching `WebSocketLike` works without a cast. |
 | `clock` | global timers | `{ now, setTimeout, clearTimeout, setInterval, clearInterval }`. |
-| `logger` / `debug` | `console` / `false` | Warnings and errors, plus lifecycle logs when `debug` is on. |
+| `logger` / `debug` | `console` / `false` | Warnings and errors, plus state changes through `logger.debug` when `debug` is on (Chrome shows `console.debug` only at the "Verbose" level). |
 | `reconnectRetryTimeout` | – | **Deprecated** alias for `backoffBase`; `0` disables reconnecting. |
 
 Options are checked in the constructor, which throws a `WebSocketClientError` with the code `INVALID_OPTIONS` for a wrong type or range, for example `heartbeatInterval must be a number from 0 to 2147483647, got "5000"`. Convert values from environment variables first, but keep unset ones `undefined`: `Number(undefined)` is `NaN`, which is rejected. `exponentialBackoff()` and `constantBackoff()` check their arguments the same way. `undefined` means the default.
@@ -149,6 +149,8 @@ chat.on("messageerror", ({ error }) => console.warn(error.message, error.cause))
 | `reconnectfailed` | `{ attempts }` |
 
 Any number of listeners can subscribe. A listener that throws is logged and does not affect the client or the other listeners.
+
+Every listener gets the events in the order they happened. When a listener changes the state (for example calls `close()`), the resulting events are delivered after all listeners got the current one, so `client.state` can already be newer than the `next` a listener receives.
 
 ### Connection
 
