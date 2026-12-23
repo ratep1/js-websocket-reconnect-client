@@ -189,7 +189,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	connect(options: ConnectOptions = {}): Promise<void> {
 		if (this.current.kind === "open") return Promise.resolve();
 		const opened = this.waitForOpen(options.signal);
-		if (this.current.kind !== "connecting") this.startAttempt(0);
+		if (this.current.kind === "closing") this.replaceConnection();
+		else if (this.current.kind !== "connecting") this.startAttempt(0);
 		return opened;
 	}
 
@@ -235,9 +236,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	 * (code 1000, reason "Client restart") for the replaced socket.
 	 */
 	restart(): void {
-		const hadSocket = connectionOf(this.current)?.isAlive === true;
-		this.startAttempt(0);
-		if (hadSocket) this.emitter.emit("close", syntheticCloseEvent(1000, "Client restart"));
+		this.replaceConnection(syntheticCloseEvent(1000, "Client restart"));
 	}
 
 	// ── Sending ───────────────────────────────────────────────────────────────
@@ -424,6 +423,20 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		this.setState({ kind: "connecting", attempt, connection: new Connection(socket, this.connectionEvents) });
 	}
 
+	/**
+	 * Start a new attempt now, dropping the current socket without waiting for its close event.
+	 * Listeners and `shutdown()` still get a (synthetic) close for the dropped socket.
+	 */
+	private replaceConnection(event?: CloseEvent): void {
+		const state = this.current;
+		const hadSocket = connectionOf(state)?.isAlive === true;
+		const closeEvent = state.kind === "closing" ? syntheticCloseEvent(state.code ?? 1000, state.reason ?? "") : event;
+		this.startAttempt(0);
+		if (!hadSocket) return;
+		if (closeEvent) this.emitter.emit("close", closeEvent);
+		this.resolveCloseWaiters();
+	}
+
 	private closeGracefully(code?: number, reason?: string): void {
 		const error = closedByClientError();
 		this.settleOpenWaiters(error);
@@ -435,7 +448,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			case "open":
 				// Keep the connection so its real close event still reaches listeners.
 				state.connection.close(code, reason);
-				this.setState({ kind: "closing", connection: state.connection });
+				this.setState({ kind: "closing", connection: state.connection, code, reason });
 				return;
 			case "closing":
 				return;

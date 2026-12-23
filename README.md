@@ -45,7 +45,7 @@ client.send({ type: "say", text: "Hello!" }); // buffered while offline, JSON-en
 
 ### Node.js
 
-Node.js only has a global `WebSocket` from version 22. On older versions, or to use a specific implementation, pass it in:
+The package supports Node.js 20+. Node.js only has a global `WebSocket` from version 22; on Node 20, or to use a specific implementation, pass it in:
 
 ```typescript
 import WebSocket from "ws";
@@ -157,7 +157,7 @@ try {
 
 ## 🧪 Development
 
-Requires Node.js 22.12+ and Yarn 4 (via Corepack: `corepack enable`).
+Development requires Node.js 22.12+ (see `.nvmrc`) and Yarn 4 (via Corepack: `corepack enable`). The published package runs on Node.js 20+.
 
 ```bash
 git clone https://github.com/ratep1/js-websocket-reconnect-client.git

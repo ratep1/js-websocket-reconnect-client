@@ -63,3 +63,33 @@ jobs:
           files: ./coverage/lcov.info
           flags: unittests
           fail_ci_if_error: false
+
+  # The package supports Node.js 20+ (engines), while development needs 22.12+.
+  # Build on 24, then load the packed package on 20 with CJS and ESM.
+  node20-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: "yarn"
+
+      - name: Install and build
+        run: yarn install --immutable && yarn build && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20.x
+
+      - name: Load the package on Node 20
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm init -y >/dev/null
+          npm install --no-save ./js-websocket-reconnect-client-*.tgz ws
+          node -e "const C = require('js-websocket-reconnect-client'); const WS = require('ws'); if (typeof C !== 'function' || typeof C.jsonCodec !== 'function') process.exit(1); new C('ws://127.0.0.1:1', undefined, { WebSocketImpl: WS, logger: {} }).close();"
+          node --input-type=module -e "import C, { WebSocketClient, rawCodec } from 'js-websocket-reconnect-client'; if (C !== WebSocketClient || typeof rawCodec !== 'function') process.exit(1);"

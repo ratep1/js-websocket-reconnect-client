@@ -8,7 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] (planned as 0.1.0)
 
 ### ⚠️ Breaking changes
-- Requires Node.js 22.12+ (Node 20 is end-of-life; Vitest 5 and lint-staged 17 no longer support it).
 - After the client stops reconnecting (`closed` with reason `exhausted`, `policy` or `fatal`), `send()` returns `false` and `sendAsync()` rejects with the stored `state.error` instead of buffering messages nobody will deliver. `connect()` re-enables sending.
 - `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
@@ -54,10 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebSocketBinaryData` is now `BufferSource | Blob`. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 139 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
+- 143 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
 - Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.
+- Development requires Node.js 22.12+ (`devEngines`, `.nvmrc`), because Vitest 5 and lint-staged 17 no longer support Node 20. The published package itself still supports Node.js 20+ (`engines`), with `WebSocketImpl` from `ws` where there is no global `WebSocket`; CI smoke-tests the built package on Node 20.
 - CI on Node 22/24/26. Codecov upload no longer fails the build when the token is missing.
 - Upgraded all dependencies to their latest majors: TypeScript 7 (native compiler), Vite 8 (Rolldown), Vitest 5, Biome 2.6, lint-staged 17, `@types/node` 26, Yarn 4.19, plus all GitHub Actions (checkout/setup-node v7, codecov v7, action-gh-release v3, create-pull-request v8, sticky-pull-request-comment v4).
 - Build moved from Vite library mode + API Extractor to **tsdown** (one config for ESM, CJS, UMD and both `.d.ts`/`.d.cts`). The ESM file is now `dist/index.js` (was `dist/index.esm.js`); use the `exports` map rather than file paths. The published typings still work with TypeScript 5.4+.

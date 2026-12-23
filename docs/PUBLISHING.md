@@ -4,7 +4,7 @@
 
 `main` is protected, so releases never push to it directly.
 
-1. Update `CHANGELOG.md` (move the `Unreleased` entries under the new version) and merge it to `main`.
+1. Update `CHANGELOG.md` (move the `Unreleased` entries under the new version) and merge it to `main`. Do **not** bump `package.json` yourself: the workflow does that.
 2. On GitHub, go to **Actions → Release → Run workflow** and choose:
    - `version_type`: `patch` / `minor` / `major`, or `custom` with `custom_version` (e.g. `0.1.0`, `0.1.0-beta.1`)
    - `tag`: npm dist-tag (`latest`, `beta`, `next`, `alpha`)

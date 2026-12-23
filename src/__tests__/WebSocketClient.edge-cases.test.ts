@@ -247,6 +247,54 @@ describe("sending after the client gave up", () => {
 	});
 });
 
+describe("connect() or restart() while closing", () => {
+	it("close() then connect() reports close for the dropped socket, once, with the close code", async () => {
+		const client = createClient();
+		const onClose = vi.fn();
+		client.on("close", onClose);
+		await connectOpen(client);
+		client.close(4000, "bye");
+		void client.connect();
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onClose.mock.calls[0]?.[0]).toMatchObject({ code: 4000, reason: "bye" });
+		expect(client.state.kind).toBe("connecting");
+	});
+
+	it("shutdown() resolves when connect() replaces the closing socket, without waiting for its timeout", async () => {
+		const client = createClient();
+		await connectOpen(client);
+		const done = vi.fn();
+		void client.shutdown(5000).then(done);
+		void client.connect();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(done).toHaveBeenCalled();
+	});
+
+	it("restart() while closing also reports close and resolves shutdown()", async () => {
+		const client = createClient();
+		const onClose = vi.fn();
+		client.on("close", onClose);
+		await connectOpen(client);
+		const done = vi.fn();
+		void client.shutdown(5000).then(done);
+		client.restart();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(done).toHaveBeenCalled();
+	});
+
+	it("restart() while waiting emits no close (there is no socket)", async () => {
+		const client = createClient({ backoffBase: 1000 });
+		const ws = await connectOpen(client);
+		ws.simulateFailure();
+		const onClose = vi.fn();
+		client.on("close", onClose);
+		client.restart();
+		expect(onClose).not.toHaveBeenCalled();
+		expect(client.state.kind).toBe("connecting");
+	});
+});
+
 describe("once() + off()", () => {
 	it("off() with the same function cancels a once() listener", async () => {
 		const client = createClient();

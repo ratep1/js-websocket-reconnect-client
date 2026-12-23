@@ -21,7 +21,8 @@ export type InternalState =
 	/** `attempt` and `openedAt` decide whether a later drop continues the backoff or starts over. */
 	| { kind: "open"; connection: Connection; attempt: number; openedAt: number }
 	| { kind: "waiting"; attempt: number; delay: number; until: number; timer: TimerHandle }
-	| { kind: "closing"; connection: Connection }
+	/** `code` / `reason` are what `close()` was called with, reported if the socket gets replaced. */
+	| { kind: "closing"; connection: Connection; code?: number | undefined; reason?: string | undefined }
 	| { kind: "closed"; reason: ClosedReason; error?: WebSocketClientError };
 
 export function connectionOf(state: InternalState): Connection | undefined {
