@@ -1,5 +1,5 @@
 // Mutation testing (`yarn test:mutation`): changes the source in small ways and reports changes no
-// test notices. Slow, so it runs weekly in CI and on demand, not on every PR.
+// test notices. CI runs it on every PR and adds the score to the PR comment.
 import { declareValuePlugin, PluginKind } from "@stryker-mutator/api/plugin";
 
 // `logger.warn?.(…)` calls: the wording of a log line is not behaviour worth a test.
@@ -20,7 +20,8 @@ export default {
 	plugins: ["@stryker-mutator/*", import.meta.filename],
 	ignorers: ["log-calls"],
 	mutate: ["src/**/*.ts", "!src/**/__tests__/**", "!src/test-setup.ts", "!src/index.ts", "!src/default.ts"],
-	reporters: ["clear-text", "progress", "html"],
+	reporters: ["clear-text", "progress", "html", "json"],
+	jsonReporter: { fileName: "reports/mutation.json" },
 	htmlReporter: { fileName: "reports/mutation.html" },
 	clearTextReporter: { allowColor: false, reportTests: false, reportScoreTable: true },
 	thresholds: { high: 90, low: 85, break: 85 },

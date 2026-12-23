@@ -167,11 +167,41 @@ jobs:
           name: report-size
           path: size-report.md
 
+  mutation:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Mutation tests (fails below the threshold in stryker.config.mjs)
+        run: yarn test:mutation
+      - name: Summarise
+        if: ${{ !cancelled() }}
+        run: node scripts/mutation-report.mjs "$BASE" "$HEAD" | tee mutation-report.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: report-mutation
+          path: mutation-report.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mutation-report
+          path: reports/mutation.html
+
   # The only job that may write to the PR. It runs no code from the PR, and is skipped for forks and
   # Dependabot, whose token is read-only.
   comment:
-    needs: [test, size-report]
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    needs: [test, size-report, mutation]
+    # Also after a failed mutation job: the comment then shows what is missing.
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.size-report.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -180,7 +210,9 @@ jobs:
         with:
           pattern: report-*
           merge-multiple: true
-      - run: cat size-report.md code-coverage-results.md > comment.md
+      - run: |
+          touch mutation-report.md # missing when Stryker itself failed
+          cat size-report.md mutation-report.md code-coverage-results.md > comment.md
       - uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           path: comment.md

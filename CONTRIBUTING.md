@@ -23,7 +23,7 @@ yarn install
 | `yarn test:coverage` | The same, failing below the coverage thresholds |
 | `yarn test:browser` | The built package in Chromium, Firefox and WebKit (once: `yarn playwright install chromium firefox webkit`) |
 | `yarn test:runtime node` (or `bun`, `deno`) | The built package in other runtimes |
-| `yarn test:mutation` | Mutation testing; slow, runs weekly in CI |
+| `yarn test:mutation` | Mutation testing, about a minute. CI fails below the threshold in `stryker.config.mjs` and lists what no test noticed on the changed lines in the PR comment |
 
 The browser and runtime tests need `yarn build` first. A failing chaos test prints its seed; repeat it with `CHAOS_SEED=<seed> yarn test`.
 

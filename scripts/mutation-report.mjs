@@ -1,0 +1,80 @@
+// Markdown summary of reports/mutation.json for the PR comment:
+// node scripts/mutation-report.mjs <base commit> <head commit>
+// Lists only surviving mutants on lines the PR changes, so new code without a real test stands out.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import config from "../stryker.config.mjs";
+
+const LIMIT = 20;
+const { files } = JSON.parse(readFileSync(config.jsonReporter.fileName, "utf8"));
+
+/** "file:line" of every line added or changed between the merge base and head. */
+function changedLines(base, head) {
+	const diff = execFileSync("git", ["diff", "--unified=0", "--no-ext-diff", `${base}...${head}`, "--", "src"], {
+		encoding: "utf8",
+	});
+	const changed = new Set();
+	let file;
+	for (const line of diff.split("\n")) {
+		if (line.startsWith("+++ ")) file = line.replace(/^\+\+\+ (b\/)?/, "");
+		const hunk = line.match(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/);
+		if (!hunk) continue;
+		for (let i = 0; i < Number(hunk[2] ?? 1); i++) changed.add(`${file}:${Number(hunk[1]) + i}`);
+	}
+	return changed;
+}
+const [base, head] = process.argv.slice(2);
+if (!base || !head) throw new Error("Usage: mutation-report.mjs <base commit> <head commit>");
+const changed = changedLines(base, head);
+
+const counts = { detected: 0, undetected: 0 };
+const survivors = [];
+for (const [file, { source, mutants }] of Object.entries(files)) {
+	const lines = source.split("\n");
+	for (const { status, location, mutatorName, replacement } of mutants) {
+		if (status === "Killed" || status === "Timeout") counts.detected++;
+		if (status !== "Survived" && status !== "NoCoverage") continue;
+		counts.undetected++;
+		const { line, column } = location.start;
+		if (!changed.has(`${file}:${line}`)) continue;
+		const text = lines[line - 1];
+		const original = location.end.line === line ? text.slice(column - 1, location.end.column - 1) : text;
+		survivors.push({
+			file,
+			line,
+			original,
+			replacement: replacement ?? mutatorName,
+			untested: status === "NoCoverage",
+		});
+	}
+}
+
+const code = (text) => {
+	const short = text.replace(/\s+/g, " ").trim();
+	return `\`${(short.length > 60 ? `${short.slice(0, 60)}…` : short).replaceAll("`", "'").replaceAll("|", "\\|") || " "}\``;
+};
+
+const score = (100 * counts.detected) / (counts.detected + counts.undetected);
+const { break: minimum } = config.thresholds;
+const out = [`**Mutation score: ${score.toFixed(1)} %** ${score < minimum ? "❌" : "✔"} (minimum ${minimum} %)`, ""];
+if (survivors.length > 0) {
+	out.push(
+		`<details><summary>${survivors.length} possible bugs on the changed lines that no test would notice</summary>`,
+		"",
+		"| Line | Code | Changed to | |",
+		"|---|---|---|---|",
+		...survivors
+			.slice(0, LIMIT)
+			.map(
+				(s) =>
+					`| ${s.file}:${s.line} | ${code(s.original)} | ${code(s.replacement)} | ${s.untested ? "not run by any test" : ""} |`,
+			),
+		...(survivors.length > LIMIT
+			? ["", `…and ${survivors.length - LIMIT} more in the \`mutation-report\` artifact.`]
+			: []),
+		"",
+		"</details>",
+		"",
+	);
+}
+console.log(out.join("\n"));
