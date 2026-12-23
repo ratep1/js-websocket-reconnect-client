@@ -154,7 +154,7 @@ export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out>
 	const givenBase = given.backoffBase ?? given.reconnectRetryTimeout;
 	const backoffBase = givenBase ?? DEFAULTS.backoffBase;
 	const backoffMax = given.backoffMax ?? Math.max(DEFAULTS.backoffMax, backoffBase);
-	if (givenBase !== undefined) {
+	if (givenBase !== undefined && given.backoff === undefined) {
 		check("backoffMax", backoffMax, backoffMax >= backoffBase, `>= backoffBase (${backoffBase})`);
 	}
 	const flat = { ...DEFAULTS, ...given, backoffBase, backoffMax };

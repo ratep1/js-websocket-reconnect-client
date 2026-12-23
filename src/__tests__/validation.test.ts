@@ -88,6 +88,10 @@ describe("option validation", () => {
 		expect(create({ backoffBase: 60_000, backoffJitter: 0 }).options.backoff.delay(3)).toBe(60_000);
 		expect(create({ reconnectRetryTimeout: 60_000 }).options.backoffMax).toBe(60_000);
 	});
+
+	it("does not compare them when a custom backoff replaces both", () => {
+		expect(() => create({ backoff: constantBackoff(10), backoffBase: 500, backoffMax: 100 })).not.toThrow();
+	});
 });
 
 describe("backoff validation", () => {
@@ -136,6 +140,36 @@ describe("backoff validation", () => {
 		MockWebSocket.last.simulateFailure();
 		expect(client.state).toMatchObject({ kind: "waiting", delay: 2 ** 31 - 1 });
 		client.close();
+	});
+});
+
+describe("timeouts longer than a timer supports", () => {
+	beforeEach(() => void vi.useFakeTimers());
+	afterEach(() => void vi.useRealTimers());
+
+	it("sendAsync() keeps waiting", async () => {
+		const client = create();
+		const settled = vi.fn();
+		const sent = client.sendAsync("x", { timeout: Number.POSITIVE_INFINITY });
+		sent.then(settled, settled);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(settled).not.toHaveBeenCalled();
+		client.connect().catch(() => {});
+		MockWebSocket.last.simulateOpen();
+		await expect(sent).resolves.toBeUndefined();
+	});
+
+	it("shutdown() waits for the close event", async () => {
+		const client = create();
+		client.connect().catch(() => {});
+		MockWebSocket.last.simulateOpen();
+		const done = vi.fn();
+		void client.shutdown(2 ** 31).then(done);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(done).not.toHaveBeenCalled();
+		MockWebSocket.last.simulateClose(1000);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(done).toHaveBeenCalledOnce();
 	});
 });
 

@@ -35,7 +35,7 @@ export interface ConnectOptions {
 }
 
 export interface SendAsyncOptions {
-	/** Reject after this many ms; `0` = no timeout. Default `10000`. */
+	/** Reject after this many ms; `0` or `Infinity` = no timeout. Default `10000`. */
 	timeout?: number;
 	/** Abort while the message is still queued. */
 	signal?: AbortSignal;
