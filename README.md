@@ -110,7 +110,7 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `logger` / `debug` | `console` / `false` | Warnings and errors, plus lifecycle logs when `debug` is on. |
 | `reconnectRetryTimeout` | – | **Deprecated** alias for `backoffBase`; `0` disables reconnecting. |
 
-Options are checked in the constructor, which throws a `WebSocketClientError` with the code `INVALID_OPTIONS` for a wrong type or range, for example `heartbeatInterval must be a number from 0 to 2147483647, got "5000"`. Convert values from environment variables first. `exponentialBackoff()` and `constantBackoff()` check their arguments the same way. `undefined` means the default.
+Options are checked in the constructor, which throws a `WebSocketClientError` with the code `INVALID_OPTIONS` for a wrong type or range, for example `heartbeatInterval must be a number from 0 to 2147483647, got "5000"`. Convert values from environment variables first, but keep unset ones `undefined`: `Number(undefined)` is `NaN`, which is rejected. `exponentialBackoff()` and `constantBackoff()` check their arguments the same way. `undefined` means the default.
 
 ### Message validation
 
