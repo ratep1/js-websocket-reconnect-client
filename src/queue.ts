@@ -1,5 +1,5 @@
 import type { Clock, TimerHandle } from "./clock";
-import { WebSocketClientError } from "./errors";
+import { toError, WebSocketClientError } from "./errors";
 import type { OutgoingPayload } from "./strategies/codec";
 
 interface QueueItem {
@@ -65,11 +65,22 @@ export class OutgoingQueue {
 		});
 	}
 
-	/** Write items in order. A write error stops draining and keeps the item at the head for the next attempt. */
-	drain(write: (payload: OutgoingPayload) => void): void {
+	/**
+	 * Write items in order. When a write throws, `retryLater(error)` decides: `true` stops draining
+	 * and keeps the item at the head (the socket went away); `false` drops that item with
+	 * `SEND_FAILED` (the socket refused this payload) and continues with the next one.
+	 */
+	drain(write: (payload: OutgoingPayload) => void, retryLater: (error: unknown) => boolean): void {
 		while (this.items.length > 0) {
 			const item = this.items[0] as QueueItem;
-			write(item.payload); // throws → caller logs; item stays queued
+			try {
+				write(item.payload);
+			} catch (error) {
+				if (retryLater(error)) throw error;
+				this.items.shift();
+				this.settle(item, new WebSocketClientError("SEND_FAILED", toError(error).message, { cause: error }));
+				continue;
+			}
 			this.items.shift();
 			this.settle(item);
 		}

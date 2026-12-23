@@ -52,10 +52,21 @@ describe("sending without a queue (maxQueueSize: 0)", () => {
 		await expect(client.sendAsync(circular)).rejects.toMatchObject({ code: "SERIALIZE" });
 	});
 
-	it("sendAsync() buffers when the direct write throws", async () => {
+	it("sendAsync() rejects SEND_FAILED when an open socket refuses the payload", async () => {
+		const client = createClient<unknown, string>({ parsedMessage: false });
+		const ws = await connectOpen(client);
+		ws.throwOnSend = true;
+		await expect(client.sendAsync("x")).rejects.toMatchObject({ code: "SEND_FAILED" });
+		expect(client.getQueueSize()).toBe(0);
+	});
+
+	it("sendAsync() buffers when the direct write throws because the socket is going away", async () => {
 		const client = createClient<unknown, string>({ parsedMessage: false });
 		let ws = await connectOpen(client);
-		ws.throwOnSend = true;
+		ws.onSend = (_data, socket) => {
+			socket.readyState = MockWebSocket.CLOSING;
+			throw new Error("gone");
+		};
 		const sent = client.sendAsync("x");
 		expect(client.getQueueSize()).toBe(1);
 		ws.simulateFailure();
@@ -64,6 +75,60 @@ describe("sending without a queue (maxQueueSize: 0)", () => {
 		ws.simulateOpen();
 		await expect(sent).resolves.toBeUndefined();
 		expect(ws.sent).toEqual(["x"]);
+	});
+});
+
+describe("a payload the socket refuses", () => {
+	it("does not block later messages on a healthy connection", async () => {
+		const client = createClient<unknown, string>({ parsedMessage: false });
+		client.send("bad");
+		const awaited = client.sendAsync("bad");
+		client.send("a");
+		void client.connect();
+		const ws = MockWebSocket.last;
+		ws.onSend = (data) => {
+			if (data === "bad") throw new TypeError("refused");
+		};
+		ws.simulateOpen();
+		await expect(awaited).rejects.toMatchObject({ code: "SEND_FAILED" });
+		expect(client.send("b")).toBe(true);
+		expect(ws.sent).toEqual(["a", "b"]);
+		expect(client.getQueueSize()).toBe(0);
+	});
+
+	it("rejects SharedArrayBuffer-backed data with SERIALIZE up front", async () => {
+		const client = createClient();
+		const shared = new Uint8Array(new SharedArrayBuffer(8));
+		expect(client.send(shared)).toBe(false);
+		await expect(client.sendAsync(shared)).rejects.toMatchObject({ code: "SERIALIZE" });
+		expect(client.getQueueSize()).toBe(0);
+	});
+});
+
+describe("binary messages buffered while offline", () => {
+	it("are copied, so reusing the buffer does not change what is sent", async () => {
+		const client = createClient();
+		const buf = new Uint8Array(1);
+		buf[0] = 1;
+		client.send(buf);
+		buf[0] = 2;
+		client.send(buf);
+		const ab = new ArrayBuffer(1);
+		new Uint8Array(ab)[0] = 7;
+		const sent = client.sendAsync(ab);
+		new Uint8Array(ab)[0] = 8;
+		const ws = await connectOpen(client);
+		await sent;
+		const bytes = ws.sent.map((p) => [...new Uint8Array(ArrayBuffer.isView(p) ? p.buffer : (p as ArrayBuffer))]);
+		expect(bytes).toEqual([[1], [2], [7]]);
+	});
+
+	it("are sent as-is (no copy) while connected", async () => {
+		const client = createClient();
+		const ws = await connectOpen(client);
+		const buf = new Uint8Array([1, 2]);
+		client.send(buf);
+		expect(ws.sent[0]).toBe(buf);
 	});
 });
 

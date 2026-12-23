@@ -96,7 +96,10 @@ describe("OutgoingQueue", () => {
 		const written: unknown[] = [];
 		queue.push("a");
 		const b = queue.pushAwaitable("b");
-		queue.drain((p) => written.push(p));
+		queue.drain(
+			(p) => written.push(p),
+			() => true,
+		);
 		await b;
 		expect(written).toEqual(["a", "b"]);
 		expect(queue.size).toBe(0);
@@ -106,11 +109,33 @@ describe("OutgoingQueue", () => {
 		const queue = new OutgoingQueue(10, manualClock(), vi.fn());
 		queue.push("a");
 		expect(() =>
-			queue.drain(() => {
-				throw new Error("socket");
-			}),
+			queue.drain(
+				() => {
+					throw new Error("socket");
+				},
+				() => true,
+			),
 		).toThrow("socket");
 		expect(queue.size).toBe(1);
+	});
+
+	it("drops an item the writer refuses and continues, when told not to retry", async () => {
+		const onDropped = vi.fn();
+		const queue = new OutgoingQueue(10, manualClock(), onDropped);
+		const written: unknown[] = [];
+		queue.push("bad");
+		const awaited = queue.pushAwaitable("bad");
+		queue.push("ok");
+		queue.drain(
+			(p) => {
+				if (p === "bad") throw new TypeError("nope");
+				written.push(p);
+			},
+			() => false,
+		);
+		await expect(awaited).rejects.toMatchObject({ code: "SEND_FAILED" });
+		expect(onDropped).toHaveBeenCalledTimes(1);
+		expect(written).toEqual(["ok"]);
 	});
 
 	it("times out and aborts awaitable items", async () => {

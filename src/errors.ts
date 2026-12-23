@@ -7,6 +7,7 @@ export type WebSocketClientErrorCode =
 	| "QUEUE_FULL"
 	| "RECONNECT_EXHAUSTED"
 	| "RECONNECT_REJECTED"
+	| "SEND_FAILED"
 	| "SERIALIZE"
 	| "TIMEOUT";
 

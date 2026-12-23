@@ -30,6 +30,8 @@ export class MockWebSocket {
 	sent: unknown[] = [];
 	closeCalls: Array<{ code?: number | undefined; reason?: string | undefined }> = [];
 	throwOnSend = false;
+	/** Runs before a send is recorded; throw from it to refuse a specific payload. */
+	onSend: ((data: unknown, socket: MockWebSocket) => void) | undefined;
 
 	onopen: ((event: Event) => void) | null = null;
 	onmessage: ((event: MessageEvent) => void) | null = null;
@@ -45,6 +47,7 @@ export class MockWebSocket {
 	send(data: unknown) {
 		if (this.readyState !== MockWebSocket.OPEN) throw new Error("InvalidStateError: not open");
 		if (this.throwOnSend) throw new Error("send failed");
+		this.onSend?.(data, this);
 		this.sent.push(data);
 	}
 

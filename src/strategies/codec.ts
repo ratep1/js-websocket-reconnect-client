@@ -9,16 +9,34 @@ export interface Codec<In = unknown, Out = unknown> {
 	decode(data: unknown): In;
 }
 
+function isShared(data: unknown): boolean {
+	if (typeof SharedArrayBuffer === "undefined") return false;
+	return data instanceof SharedArrayBuffer || (ArrayBuffer.isView(data) && data.buffer instanceof SharedArrayBuffer);
+}
+
 export function isWirePayload(data: unknown): data is OutgoingPayload {
 	return (
 		typeof data === "string" ||
 		data instanceof ArrayBuffer ||
-		ArrayBuffer.isView(data) ||
+		(ArrayBuffer.isView(data) && !isShared(data)) ||
 		(typeof Blob !== "undefined" && data instanceof Blob)
 	);
 }
 
+/**
+ * A copy of binary payloads, so buffering a message is not affected by the caller reusing its
+ * buffer afterwards. Strings and Blobs are immutable and returned as-is.
+ */
+export function snapshotPayload(payload: OutgoingPayload): OutgoingPayload {
+	if (payload instanceof ArrayBuffer) return payload.slice(0);
+	if (ArrayBuffer.isView(payload)) {
+		return new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength).slice();
+	}
+	return payload;
+}
+
 function encodeDefault(data: unknown): OutgoingPayload {
+	if (isShared(data)) throw new TypeError("SharedArrayBuffer-backed data cannot be sent over a WebSocket");
 	if (isWirePayload(data)) return data;
 	const json = JSON.stringify(data);
 	if (json === undefined) throw new TypeError(`Cannot serialize value of type ${typeof data}`);

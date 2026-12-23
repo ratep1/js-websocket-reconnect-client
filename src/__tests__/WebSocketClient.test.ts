@@ -554,7 +554,10 @@ describe("send()", () => {
 		client.send("important");
 		void client.connect();
 		const ws = MockWebSocket.last;
-		ws.throwOnSend = true;
+		ws.onSend = (_data, socket) => {
+			socket.readyState = MockWebSocket.CLOSING; // the connection died under us
+			throw new Error("gone");
+		};
 		ws.simulateOpen();
 		expect(client.getQueueSize()).toBe(1);
 		ws.simulateFailure();

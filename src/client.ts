@@ -8,7 +8,7 @@ import { type ResolvedOptions, resolveOptions, type WebSocketClientOptions } fro
 import { OutgoingQueue } from "./queue";
 import { type ConnectionState, connectionOf, type InternalState, toPublicState } from "./state";
 import { constantBackoff, exponentialBackoff } from "./strategies/backoff";
-import { jsonCodec, type OutgoingPayload, rawCodec } from "./strategies/codec";
+import { jsonCodec, type OutgoingPayload, rawCodec, snapshotPayload } from "./strategies/codec";
 
 export type EventHandler = (event: Event) => void;
 // biome-ignore lint/suspicious/noExplicitAny: legacy handler signature; use `client.on("message")` for typed data.
@@ -272,7 +272,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				return false;
 			}
 		}
-		if (!this.queue.push(payload)) {
+		if (!this.queue.push(snapshotPayload(payload))) {
 			this.options.logger.warn?.("[WebSocketClient] outgoing queue full — message dropped");
 			return false;
 		}
@@ -282,7 +282,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 	/**
 	 * Resolves once the message is handed to the socket. Rejects with a `WebSocketClientError`
-	 * (`QUEUE_FULL`, `SERIALIZE`, `TIMEOUT`, `ABORTED`, `CLOSED_BY_CLIENT`, `RECONNECT_*`).
+	 * (`QUEUE_FULL`, `SERIALIZE`, `SEND_FAILED`, `TIMEOUT`, `ABORTED`, `CLOSED_BY_CLIENT`, `RECONNECT_*`).
 	 * A number argument is the timeout (legacy form).
 	 */
 	sendAsync(data: Out, options: SendAsyncOptions | number = {}): Promise<void> {
@@ -305,11 +305,15 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				socket.send(payload);
 				return Promise.resolve();
 			} catch (error) {
-				// Fall through to the queue: it is retried on the next open.
+				// Still open: the socket refused this payload, and retrying will not help.
+				if (socket.readyState === SOCKET_OPEN) {
+					return Promise.reject(new WebSocketClientError("SEND_FAILED", toError(error).message, { cause: error }));
+				}
+				// The socket is going away: buffer it for the next connection.
 				this.options.logger.error?.("[WebSocketClient] sendAsync() failed, buffering:", error);
 			}
 		}
-		const sent = this.queue.pushAwaitable(payload, { timeout, signal });
+		const sent = this.queue.pushAwaitable(snapshotPayload(payload), { timeout, signal });
 		this.flushQueue();
 		return sent;
 	}
@@ -616,10 +620,15 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	private flushQueue(): void {
 		const state = this.current;
 		if (state.kind !== "open" || state.connection.socket.readyState !== SOCKET_OPEN) return;
+		const { socket } = state.connection;
 		try {
-			this.queue.drain((payload) => state.connection.socket.send(payload));
+			this.queue.drain(
+				(payload) => socket.send(payload),
+				// Refused while still open: that payload is the problem, drop it so it cannot block the rest.
+				() => socket.readyState !== SOCKET_OPEN,
+			);
 		} catch (error) {
-			// The message stays at the head of the queue and is retried on the next open.
+			// The socket went away: the message stays at the head of the queue for the next open.
 			this.options.logger.error?.("[WebSocketClient] failed to send queued message:", error);
 		}
 	}
