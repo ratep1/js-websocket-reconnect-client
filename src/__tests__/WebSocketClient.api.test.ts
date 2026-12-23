@@ -49,6 +49,16 @@ describe("exports", () => {
 	});
 });
 
+describe("WebSocketClientError", () => {
+	it("carries `cause` like a native error: only when given, and not enumerable", () => {
+		const cause = new TypeError("inner");
+		const error = new WebSocketClientError("SERIALIZE", "outer", { cause });
+		expect(error.cause).toBe(cause);
+		expect(Object.keys(error)).not.toContain("cause");
+		expect("cause" in new WebSocketClientError("TIMEOUT", "x")).toBe(false);
+	});
+});
+
 describe("0.0.15 compatibility", () => {
 	// Removing a member released in 0.0.15 is a breaking change: list it in the CHANGELOG, then here.
 	const released = [
