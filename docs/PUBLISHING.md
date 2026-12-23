@@ -1,52 +1,45 @@
-# Publishing Guide
+# Publishing guide
 
-## 🚀 Recommended: the Release workflow
+Releases are automated with [release-please](https://github.com/googleapis/release-please). Nobody edits the version by hand: it comes from the commit messages since the last release (`fix:` → patch, `feat:` → minor, breaking → major, or minor before 1.0).
 
-`main` is protected, so releases never push to it directly.
+## Releasing
 
-1. Update `CHANGELOG.md` (move the `Unreleased` entries under the new version) and merge it to `main`. Do **not** bump `package.json` yourself: the workflow does that.
-2. On GitHub, go to **Actions → Release → Run workflow** and choose:
-   - `version_type`: `patch` / `minor` / `major`, or `custom` with `custom_version` (e.g. `0.1.0`, `0.1.0-beta.1`)
-   - `tag`: npm dist-tag (`latest`, `beta`, `next`, `alpha`)
-   - `dry_run`: build and `npm publish --dry-run` only
-3. The workflow then:
-   - validates the version and checks that it isn't already published or tagged;
-   - runs `yarn prepublishOnly` (Biome, typecheck, tests, build, package checks, bundle size);
-   - publishes to npm with provenance;
-   - **only then** creates the `vX.Y.Z` tag and the GitHub release;
-   - opens a `release/vX.Y.Z` PR with the `package.json` bump. **Merge it** so `main` stays in sync with npm.
+1. Merge `develop` into `main` with a **merge commit** (not squash, so the individual commits stay visible to release-please).
+2. The **Release** workflow opens or updates a PR called `chore(main): release X.Y.Z` with the new version in `package.json` and `jsr.json`, and a new `CHANGELOG.md` section. Edit the changelog text in that PR if needed, right before merging: later pushes to `main` regenerate it.
+3. Merge that PR. The workflow tags `vX.Y.Z`, creates the GitHub release, runs `yarn prepublishOnly` on the tag and publishes the tarball to npm with provenance, then to JSR and GitHub Pages if they are enabled.
+4. Merge `main` back into `develop` (merge commit), so `develop` has the new version and changelog.
 
-> PRs opened with `GITHUB_TOKEN` do not trigger CI. To run CI on the bump PR, use a PAT secret in the last step of `release.yml`.
+The dist-tag follows the version: `1.2.3` → `latest`, `1.2.3-beta.1` → `beta`. To force a version, add `Release-As: 0.2.0-beta.1` to the body of a commit that reaches `main`.
 
-### Required secrets
-- `NPM_TOKEN`: npm automation token with publish rights
-- `CODECOV_TOKEN`: optional; coverage upload is skipped quietly without it
+**If publishing fails** after the tag was created: fix the cause (for example the npm credentials), then run **Actions → Release → Run workflow** with `tag: vX.Y.Z` and `dry_run` off. Targets that already have the version are skipped. With `dry_run` on (the default) it only builds, checks and lists the package.
 
-## 🛠️ Manual publishing
+**0.1.0:** the generated section goes above the handwritten "0.1.0 in detail" section, which stays as the migration guide.
 
-```bash
-yarn version:set 0.1.0        # or: patch | minor | major (no git tag, no commit)
-yarn publish:dry              # all checks, then npm publish --dry-run
-yarn release:manual           # interactive: checks, dry run, then publish (asks for confirmation)
-# or non-interactive:
-yarn release                  # latest
-yarn publish:beta             # beta dist-tag
-yarn publish:next             # next dist-tag
-```
+## One-time setup
 
-After a manual publish, commit the version bump on a release branch, tag **that** commit and push both (`git switch -c release/v0.1.0 && git commit -am "chore(release): v0.1.0" && git tag -a v0.1.0 -m "Release v0.1.0" && git push origin release/v0.1.0 v0.1.0`), then merge the branch to `main` via a PR without squashing, so the tagged commit ends up on `main`.
+| What | Where | Then |
+|---|---|---|
+| npm trusted publisher | npmjs.com → package → Settings → Trusted publisher: GitHub Actions, `ratep1/js-websocket-reconnect-client`, workflow `release.yml` | After the first release that used it, delete the `NPM_TOKEN` secret |
+| CI on release PRs (optional) | Secret `RELEASE_PLEASE_TOKEN`: fine-grained PAT for this repository with contents, issues and pull requests write. PRs opened with the default token do not trigger CI | |
+| JSR | jsr.io: create the scope `@ratep1` and the package `js-websocket-reconnect-client`, link this repository | Repository variable `JSR_PUBLISH=true` |
+| API docs on GitHub Pages | Settings → Pages → Source: GitHub Actions | Repository variable `DOCS_PAGES=true` |
+| Preview package for every PR | Install the [pkg.pr.new](https://github.com/apps/pkg-pr-new) GitHub App | Repository variable `PKG_PR_NEW=true` |
+| Private vulnerability reports | Settings → Advanced Security → Private vulnerability reporting | |
 
-`prepublishOnly` runs `clean → check → typecheck → test → build → check:package → size`. The publish scripts run it once explicitly, then call `npm publish --ignore-scripts` so it doesn't run twice.
+`CODECOV_TOKEN` is optional; without it the coverage upload is skipped.
 
-## ✅ Post-publish checks
+## Publishing by hand
+
+Only if GitHub Actions is unavailable. Check out the release tag, then:
 
 ```bash
-npm view js-websocket-reconnect-client version dist-tags
-npm install js-websocket-reconnect-client@latest
+yarn publish:dry      # all checks, then npm publish --dry-run
+yarn release          # latest (publish:beta and publish:next use those dist-tags)
 ```
 
-## 🐛 Troubleshooting
+`prepublishOnly` runs `clean → check → typecheck → test → build → check:package → size`. The publish scripts run it once and then call `npm publish --ignore-scripts`, so it does not run twice.
 
-- **Version already exists:** pick a new version; npm never allows re-publishing a version.
-- **Auth errors:** `npm login` locally, or check the `NPM_TOKEN` secret.
-- **Emergency:** prefer `npm deprecate js-websocket-reconnect-client@<version> "<reason>"`. `npm unpublish` only works within 72 hours.
+## Troubleshooting
+
+- **Version already exists:** npm never allows publishing a version again. Release a new one.
+- **Wrong release:** prefer `npm deprecate js-websocket-reconnect-client@<version> "<reason>"`. `npm unpublish` only works within 72 hours.
