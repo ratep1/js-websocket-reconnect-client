@@ -6,3 +6,5 @@ rules:
     ignore:
       - ci.yml # pkg.pr.new is not npm
       - release.yml # npm tries trusted publishing first; the token is a fallback until it is set up
+  self-repository:
+    disable: true # actionlint 1.7.12 does not know the `$/` syntax yet

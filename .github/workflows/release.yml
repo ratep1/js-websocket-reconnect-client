@@ -73,7 +73,7 @@ jobs:
         with:
           ref: ${{ steps.ref.outputs.ref }}
           persist-credentials: false
-      - uses: $/.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           cache: "" # a poisoned cache must not reach a release
       - name: Check the version and choose the npm dist-tag
@@ -146,7 +146,7 @@ jobs:
         with:
           ref: ${{ needs.pack.outputs.ref }}
           persist-credentials: false
-      - uses: $/.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           cache: ""
       - run: yarn jsr publish
@@ -163,7 +163,7 @@ jobs:
         with:
           ref: ${{ needs.pack.outputs.ref }}
           persist-credentials: false
-      - uses: $/.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           cache: ""
       - run: yarn run docs

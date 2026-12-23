@@ -358,3 +358,46 @@ describe("close() signatures", () => {
 		expect(client.state).toEqual({ kind: "closed", reason: "client" });
 	});
 });
+
+// The state diagram in README.md.
+describe("state transitions", () => {
+	function record(options: WebSocketClientOptions) {
+		const client = createClient(options);
+		const steps: string[] = [];
+		client.on("statechange", ({ prev, next }) => steps.push(`${prev.kind} > ${next.kind}`));
+		return { client, steps };
+	}
+
+	it("gives up from connecting, not from waiting", async () => {
+		const { client, steps } = record({ backoffBase: 100, reconnectRetryMaxNumber: 1 });
+		(await connectOpen(client)).simulateFailure();
+		vi.advanceTimersByTime(100);
+		MockWebSocket.last.simulateFailure();
+		expect(steps).toEqual([
+			"idle > connecting",
+			"connecting > open",
+			"open > waiting",
+			"waiting > connecting",
+			"connecting > closed",
+		]);
+		expect(client.state).toMatchObject({ kind: "closed", reason: "exhausted" });
+	});
+
+	it("gives up from open when the policy says no", async () => {
+		const { client, steps } = record({ reconnectPolicy: () => false });
+		(await connectOpen(client)).simulateFailure();
+		expect(steps.at(-1)).toBe("open > closed");
+	});
+
+	it("close() passes through closing only when there is a socket", async () => {
+		const waiting = record({ backoffBase: 100 });
+		(await connectOpen(waiting.client)).simulateFailure();
+		waiting.client.close();
+		expect(waiting.steps.at(-1)).toBe("waiting > closed");
+
+		const open = record({});
+		await connectOpen(open.client);
+		open.client.close();
+		expect(open.steps.at(-1)).toBe("open > closing");
+	});
+});

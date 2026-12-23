@@ -1,5 +1,0 @@
-paths:
-  .github/workflows/**/*.yml:
-    ignore:
-      # GitHub's self-repository syntax, which actionlint 1.7.12 does not know yet.
-      - 'specifying action "\$/\.github/'

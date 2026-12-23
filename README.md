@@ -61,15 +61,18 @@ CommonJS returns the class itself: `const WebSocketClient = require("js-websocke
 The client is an explicit state machine. `client.state` and the `statechange` event expose it:
 
 ```
-idle ──connect()──▶ connecting ──open──▶ open
-                      ▲   │                │ connection lost / heartbeat timeout
-                      │   └──failed──┐     ▼
-                      └──timer──── waiting (backoff)
-any ──close()──▶ closing ──▶ closed { reason: "client" }
-waiting ──no more attempts / policy says no / fatal error──▶ closed { reason: "exhausted" | "policy" | "fatal" }
+idle / closed ──connect()──▶ connecting ──opened──▶ open
+connecting / open ──connection lost, heartbeat timeout──▶ waiting (backoff) ──timer──▶ connecting
+connecting / open ──lost, but no more attempts / policy says no──▶ closed { reason: "exhausted" | "policy" }
+connecting ──the socket cannot be created──▶ closed { reason: "fatal" }
+
+connecting / open ──close()──▶ closing ──▶ closed { reason: "client" }
+idle / waiting ──close()──▶ closed { reason: "client" }
 ```
 
 Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
+
+A `reconnectPolicy` or `backoff` that throws also ends in `closed` with the reason `fatal`.
 
 The pieces are small and replaceable:
 
