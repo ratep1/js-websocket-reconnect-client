@@ -1,0 +1,258 @@
+import type { Clock } from "../../clock";
+import { Connection, type ConnectionEvents } from "../../connection";
+import { TypedEmitter } from "../../emitter";
+import { WebSocketClientError } from "../../errors";
+import { Heartbeat } from "../../heartbeat";
+import { HandlerSlot } from "../../legacy";
+import { OutgoingQueue } from "../../queue";
+import { MockWebSocket } from "../helpers/MockWebSocket";
+
+/** Manual clock: time only moves through `advance()`. */
+function manualClock() {
+	let now = 0;
+	let nextId = 1;
+	const timers = new Map<number, { at: number; fn: () => void; every?: number }>();
+	const clock: Clock & { advance(ms: number): void } = {
+		now: () => now,
+		setTimeout: (fn, ms) => {
+			const id = nextId++;
+			timers.set(id, { at: now + ms, fn });
+			return id;
+		},
+		clearTimeout: (id) => timers.delete(id as number),
+		setInterval: (fn, ms) => {
+			const id = nextId++;
+			timers.set(id, { at: now + ms, fn, every: ms });
+			return id;
+		},
+		clearInterval: (id) => timers.delete(id as number),
+		advance(ms) {
+			const end = now + ms;
+			for (;;) {
+				const due = [...timers.entries()].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+				if (!due) break;
+				const [id, timer] = due;
+				now = timer.at;
+				if (timer.every) timer.at += timer.every;
+				else timers.delete(id);
+				timer.fn();
+			}
+			now = end;
+		},
+	};
+	return clock;
+}
+
+describe("TypedEmitter", () => {
+	type Events = { ping: number; pong: string };
+
+	it("supports multiple listeners, off and unsubscribe", () => {
+		const emitter = new TypedEmitter<Events>(vi.fn());
+		const a = vi.fn();
+		const b = vi.fn();
+		const offA = emitter.on("ping", a);
+		emitter.on("ping", b);
+		emitter.emit("ping", 1);
+		offA();
+		emitter.off("ping", b);
+		emitter.emit("ping", 2);
+		expect(a).toHaveBeenCalledTimes(1);
+		expect(b).toHaveBeenCalledTimes(1);
+		expect(emitter.listenerCount("ping")).toBe(0);
+	});
+
+	it("once() fires a single time", () => {
+		const emitter = new TypedEmitter<Events>(vi.fn());
+		const listener = vi.fn();
+		emitter.once("pong", listener);
+		emitter.emit("pong", "a");
+		emitter.emit("pong", "b");
+		expect(listener).toHaveBeenCalledExactlyOnceWith("a");
+	});
+
+	it("isolates throwing listeners", () => {
+		const onError = vi.fn();
+		const emitter = new TypedEmitter<Events>(onError);
+		const after = vi.fn();
+		emitter.on("ping", () => {
+			throw new Error("boom");
+		});
+		emitter.on("ping", after);
+		emitter.emit("ping", 1);
+		expect(onError).toHaveBeenCalledWith(expect.any(Error), "ping");
+		expect(after).toHaveBeenCalledWith(1);
+	});
+});
+
+describe("OutgoingQueue", () => {
+	const encode = (data: unknown) => String(data);
+
+	it("is bounded", () => {
+		const queue = new OutgoingQueue(1, manualClock(), vi.fn());
+		expect(queue.push("a")).toBe(true);
+		expect(queue.push("b")).toBe(false);
+		return expect(queue.pushAwaitable("c")).rejects.toMatchObject({ code: "QUEUE_FULL" });
+	});
+
+	it("drains in order and resolves awaitable items", async () => {
+		const queue = new OutgoingQueue(10, manualClock(), vi.fn());
+		const written: unknown[] = [];
+		queue.push("a");
+		const b = queue.pushAwaitable("b");
+		queue.drain(encode, (p) => written.push(p));
+		await b;
+		expect(written).toEqual(["a", "b"]);
+		expect(queue.size).toBe(0);
+	});
+
+	it("keeps the head item when writing fails", () => {
+		const queue = new OutgoingQueue(10, manualClock(), vi.fn());
+		queue.push("a");
+		expect(() =>
+			queue.drain(encode, () => {
+				throw new Error("socket");
+			}),
+		).toThrow("socket");
+		expect(queue.size).toBe(1);
+	});
+
+	it("rejects or reports items that fail to encode, and continues", async () => {
+		const onDropped = vi.fn();
+		const queue = new OutgoingQueue(10, manualClock(), onDropped);
+		const written: unknown[] = [];
+		const failing = (data: unknown) => {
+			if (data === "bad") throw new TypeError("nope");
+			return String(data);
+		};
+		queue.push("bad");
+		const awaited = queue.pushAwaitable("bad");
+		queue.push("ok");
+		queue.drain(failing, (p) => written.push(p));
+		await expect(awaited).rejects.toMatchObject({ code: "SERIALIZE" });
+		expect(onDropped).toHaveBeenCalledWith(expect.any(WebSocketClientError));
+		expect(written).toEqual(["ok"]);
+	});
+
+	it("times out and aborts awaitable items", async () => {
+		const clock = manualClock();
+		const queue = new OutgoingQueue(10, clock, vi.fn());
+		const timedOut = queue.pushAwaitable("a", { timeout: 100 });
+		const controller = new AbortController();
+		const aborted = queue.pushAwaitable("b", { signal: controller.signal });
+		controller.abort();
+		clock.advance(100);
+		await expect(timedOut).rejects.toMatchObject({ code: "TIMEOUT" });
+		await expect(aborted).rejects.toMatchObject({ code: "ABORTED" });
+		expect(queue.size).toBe(0);
+		await expect(queue.pushAwaitable("c", { signal: controller.signal })).rejects.toMatchObject({ code: "ABORTED" });
+	});
+
+	it("rejectAll settles everything", async () => {
+		const onDropped = vi.fn();
+		const queue = new OutgoingQueue(10, manualClock(), onDropped);
+		queue.push("a");
+		const b = queue.pushAwaitable("b");
+		queue.rejectAll(new Error("closed"));
+		await expect(b).rejects.toThrow("closed");
+		expect(onDropped).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("Heartbeat", () => {
+	it("pings every interval and reports inactivity once", () => {
+		const clock = manualClock();
+		const sendPing = vi.fn();
+		const onTimeout = vi.fn();
+		const heartbeat = new Heartbeat({ interval: 100, timeout: 250, ping: () => "ping" }, clock, {
+			sendPing,
+			onTimeout,
+		});
+		heartbeat.start();
+		clock.advance(200);
+		expect(sendPing).toHaveBeenCalledTimes(2);
+		clock.advance(200);
+		expect(onTimeout).toHaveBeenCalledTimes(1);
+		clock.advance(1000);
+		expect(onTimeout).toHaveBeenCalledTimes(1);
+	});
+
+	it("touch() postpones the timeout; stop() halts it", () => {
+		const clock = manualClock();
+		const onTimeout = vi.fn();
+		const heartbeat = new Heartbeat({ interval: 100, timeout: 250, ping: undefined }, clock, {
+			sendPing: vi.fn(),
+			onTimeout,
+		});
+		heartbeat.start();
+		for (let i = 0; i < 10; i++) {
+			clock.advance(100);
+			heartbeat.touch();
+		}
+		heartbeat.stop();
+		clock.advance(10_000);
+		expect(onTimeout).not.toHaveBeenCalled();
+	});
+
+	it("does nothing with interval 0", () => {
+		const clock = manualClock();
+		const sendPing = vi.fn();
+		new Heartbeat({ interval: 0, timeout: 10, ping: () => "p" }, clock, { sendPing, onTimeout: vi.fn() }).start();
+		clock.advance(1000);
+		expect(sendPing).not.toHaveBeenCalled();
+	});
+});
+
+describe("Connection", () => {
+	function setup() {
+		const socket = new MockWebSocket("ws://x");
+		const events: ConnectionEvents = { open: vi.fn(), message: vi.fn(), error: vi.fn(), close: vi.fn() };
+		const connection = new Connection(socket as unknown as WebSocket, events);
+		return { socket, events, connection };
+	}
+
+	it("forwards socket events", () => {
+		const { socket, events, connection } = setup();
+		socket.simulateOpen();
+		socket.simulateMessage("m");
+		socket.simulateError();
+		socket.simulateClose(1000);
+		expect(events.open).toHaveBeenCalledWith(connection, expect.anything());
+		expect(events.message).toHaveBeenCalled();
+		expect(events.error).toHaveBeenCalled();
+		expect(events.close).toHaveBeenCalledWith(connection, expect.objectContaining({ code: 1000 }));
+		expect(connection.isAlive).toBe(false);
+	});
+
+	it("reports nothing after dispose()", () => {
+		const { socket, events, connection } = setup();
+		const handler = socket.onmessage;
+		connection.dispose();
+		handler?.({ data: "late" } as MessageEvent);
+		expect(events.message).not.toHaveBeenCalled();
+		expect(socket.closeCalls).toHaveLength(1);
+		expect(socket.onclose).toBeNull();
+	});
+
+	it("close() is graceful: the close event is still reported", () => {
+		const { socket, events, connection } = setup();
+		connection.close(4000, "bye");
+		expect(socket.closeCalls).toEqual([{ code: 4000, reason: "bye" }]);
+		socket.simulateClose(4000, "bye");
+		expect(events.close).toHaveBeenCalled();
+	});
+});
+
+describe("HandlerSlot", () => {
+	it("replaces the previous subscription", () => {
+		const slot = new HandlerSlot<() => void>();
+		const unsubscribeA = vi.fn();
+		const a = () => {};
+		const b = () => {};
+		slot.set(a, () => unsubscribeA);
+		slot.set(b, () => vi.fn());
+		expect(unsubscribeA).toHaveBeenCalledOnce();
+		expect(slot.current).toBe(b);
+		slot.set(undefined, () => vi.fn());
+		expect(slot.current).toBeUndefined();
+	});
+});

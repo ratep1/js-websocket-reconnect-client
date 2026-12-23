@@ -1,0 +1,45 @@
+import type { TimerHandle } from "./clock";
+import type { Connection } from "./connection";
+import type { WebSocketClientError } from "./errors";
+
+/** Why the client stopped: `close()`, reconnect not allowed, attempts exhausted, or an unrecoverable error. */
+export type ClosedReason = "client" | "policy" | "exhausted" | "fatal";
+
+/** Public, read-only view of the client state (`client.state`, `statechange` events). */
+export type ConnectionState =
+	| { readonly kind: "idle" }
+	| { readonly kind: "connecting"; readonly attempt: number }
+	| { readonly kind: "open" }
+	| { readonly kind: "waiting"; readonly attempt: number; readonly delay: number; readonly until: number }
+	| { readonly kind: "closing" }
+	| { readonly kind: "closed"; readonly reason: ClosedReason; readonly error?: WebSocketClientError };
+
+/** Internal state: each state owns exactly the resources that exist in it. */
+export type InternalState =
+	| { kind: "idle" }
+	| { kind: "connecting"; attempt: number; connection: Connection }
+	| { kind: "open"; connection: Connection }
+	| { kind: "waiting"; attempt: number; delay: number; until: number; timer: TimerHandle }
+	| { kind: "closing"; connection: Connection }
+	| { kind: "closed"; reason: ClosedReason; error?: WebSocketClientError };
+
+export function connectionOf(state: InternalState): Connection | undefined {
+	return "connection" in state ? state.connection : undefined;
+}
+
+export function toPublicState(state: InternalState): ConnectionState {
+	switch (state.kind) {
+		case "idle":
+		case "open":
+		case "closing":
+			return { kind: state.kind };
+		case "connecting":
+			return { kind: state.kind, attempt: state.attempt };
+		case "waiting":
+			return { kind: state.kind, attempt: state.attempt, delay: state.delay, until: state.until };
+		case "closed":
+			return state.error
+				? { kind: state.kind, reason: state.reason, error: state.error }
+				: { kind: state.kind, reason: state.reason };
+	}
+}
