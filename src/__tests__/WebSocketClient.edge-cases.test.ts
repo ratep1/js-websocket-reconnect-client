@@ -67,6 +67,18 @@ describe("sending without a queue (maxQueueSize: 0)", () => {
 	});
 });
 
+describe("unserializable messages while not connected", () => {
+	it("send() returns false and sendAsync() rejects SERIALIZE while connecting", async () => {
+		const client = createClient();
+		void client.connect();
+		const circular: Record<string, unknown> = {};
+		circular.self = circular;
+		expect(client.send(circular)).toBe(false);
+		await expect(client.sendAsync(circular)).rejects.toMatchObject({ code: "SERIALIZE" });
+		expect(client.getQueueSize()).toBe(0);
+	});
+});
+
 describe("send() while the socket is closing", () => {
 	it("buffers instead of writing to a CLOSING socket, and delivers after the reconnect", async () => {
 		const client = createClient<unknown, string>({ parsedMessage: false });
@@ -153,6 +165,21 @@ describe("backoff across connections that drop right after opening", () => {
 		MockWebSocket.last.simulateOpen();
 		await vi.advanceTimersByTimeAsync(30); // again, within resetBackoffAfter → attempt 2
 		expect(attempts).toEqual([1, 2]);
+	});
+});
+
+describe("heartbeatTimeout without heartbeatInterval", () => {
+	it("still reconnects a silent connection, exactly after the timeout", async () => {
+		const client = createClient({ heartbeatTimeout: 15_000 });
+		const onClose = vi.fn();
+		client.on("close", onClose);
+		const ws = await connectOpen(client);
+		await vi.advanceTimersByTimeAsync(10_000);
+		ws.simulateMessage("{}"); // activity restarts the timer
+		await vi.advanceTimersByTimeAsync(14_999);
+		expect(onClose).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ code: 1006, reason: "Heartbeat timeout" }));
 	});
 });
 
@@ -322,6 +349,25 @@ describe("connect() or restart() while closing", () => {
 		client.restart();
 		expect(onClose).not.toHaveBeenCalled();
 		expect(client.state.kind).toBe("connecting");
+	});
+});
+
+describe("legacy reconnectRetryTimeout: 0", () => {
+	it("still means no reconnect", async () => {
+		const client = createClient({ reconnectRetryTimeout: 0 });
+		const ws = await connectOpen(client);
+		ws.simulateClose(1006);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(MockWebSocket.instances).toHaveLength(1);
+		expect(client.state).toMatchObject({ kind: "closed", reason: "policy" });
+	});
+
+	it("is ignored when backoffBase or backoff is given", async () => {
+		const client = createClient({ reconnectRetryTimeout: 0, backoffBase: 10 });
+		const ws = await connectOpen(client);
+		ws.simulateClose(1006);
+		await vi.advanceTimersByTimeAsync(10);
+		expect(MockWebSocket.instances).toHaveLength(2);
 	});
 });
 

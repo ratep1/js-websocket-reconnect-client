@@ -1,9 +1,9 @@
 import type { Clock, TimerHandle } from "./clock";
 
 export interface HeartbeatOptions {
-	/** Tick interval in ms; `0` disables the heartbeat. */
+	/** Ping interval in ms; `0` disables pings. */
 	interval: number;
-	/** Inactivity limit in ms; `0` disables the check. */
+	/** Inactivity limit in ms, measured from the last received message; `0` disables the check. */
 	timeout: number;
 	/** Produces the ping sent on every tick, if any. */
 	ping: (() => string) | undefined;
@@ -14,10 +14,14 @@ export interface HeartbeatCallbacks {
 	onTimeout(): void;
 }
 
-/** Sends pings and reports inactivity. Knows nothing about sockets or reconnecting. */
+/**
+ * Sends pings and reports inactivity. Knows nothing about sockets or reconnecting.
+ * Pings and the inactivity check are independent: either can be used without the other.
+ */
 export class Heartbeat {
-	private timer: TimerHandle | undefined;
-	private lastActivityAt = 0;
+	private pingTimer: TimerHandle | undefined;
+	private idleTimer: TimerHandle | undefined;
+	private running = false;
 
 	constructor(
 		private readonly options: HeartbeatOptions,
@@ -27,29 +31,29 @@ export class Heartbeat {
 
 	start(): void {
 		this.stop();
+		this.running = true;
 		this.touch();
-		if (this.options.interval <= 0) return;
-		this.timer = this.clock.setInterval(() => this.tick(), this.options.interval);
+		const { interval, ping } = this.options;
+		if (interval > 0 && ping) {
+			this.pingTimer = this.clock.setInterval(() => this.callbacks.sendPing(ping()), interval);
+		}
 	}
 
-	/** Record activity (a received message). */
+	/** Record activity (a received message): the inactivity timeout starts over. */
 	touch(): void {
-		this.lastActivityAt = this.clock.now();
+		if (!this.running || this.options.timeout <= 0) return;
+		if (this.idleTimer !== undefined) this.clock.clearTimeout(this.idleTimer);
+		this.idleTimer = this.clock.setTimeout(() => {
+			this.stop();
+			this.callbacks.onTimeout();
+		}, this.options.timeout);
 	}
 
 	stop(): void {
-		if (this.timer === undefined) return;
-		this.clock.clearInterval(this.timer);
-		this.timer = undefined;
-	}
-
-	private tick() {
-		const { timeout, ping } = this.options;
-		if (timeout > 0 && this.clock.now() - this.lastActivityAt > timeout) {
-			this.stop();
-			this.callbacks.onTimeout();
-			return;
-		}
-		if (ping) this.callbacks.sendPing(ping());
+		this.running = false;
+		if (this.pingTimer !== undefined) this.clock.clearInterval(this.pingTimer);
+		if (this.idleTimer !== undefined) this.clock.clearTimeout(this.idleTimer);
+		this.pingTimer = undefined;
+		this.idleTimer = undefined;
 	}
 }

@@ -245,9 +245,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	// ── Sending ───────────────────────────────────────────────────────────────
 
 	/**
-	 * Send now, or buffer until the next open. Returns `true` if sent or buffered, `false` if
-	 * dropped (queue full, unserializable, socket error, after `close()`, or once the client has
-	 * stopped reconnecting — see `state.error`).
+	 * Send now, or buffer until the next open. The message is encoded right away, online or not.
+	 * Returns `true` if sent or buffered, `false` if dropped (unserializable, queue full, socket
+	 * error, after `close()`, or once the client has stopped reconnecting — see `state.error`).
 	 */
 	send(data: Out): boolean {
 		const stopped = this.stoppedError();
@@ -255,17 +255,24 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			this.options.logger.warn?.(`[WebSocketClient] send() while closed (${stopped.code}) — message dropped`);
 			return false;
 		}
+		let payload: OutgoingPayload;
+		try {
+			payload = this.encode(data);
+		} catch (error) {
+			this.options.logger.error?.("[WebSocketClient] send() could not encode the message:", toError(error).message);
+			return false;
+		}
 		const socket = this.writableSocket();
 		if (socket) {
 			try {
-				socket.send(this.options.codec.encode(data));
+				socket.send(payload);
 				return true;
 			} catch (error) {
 				this.options.logger.error?.("[WebSocketClient] send() failed:", error);
 				return false;
 			}
 		}
-		if (!this.queue.push(data)) {
+		if (!this.queue.push(payload)) {
 			this.options.logger.warn?.("[WebSocketClient] outgoing queue full — message dropped");
 			return false;
 		}
@@ -285,15 +292,15 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (signal?.aborted) {
 			return Promise.reject(new WebSocketClientError("ABORTED", "sendAsync() aborted", { cause: signal.reason }));
 		}
+		let payload: OutgoingPayload;
+		try {
+			payload = this.encode(data);
+		} catch (error) {
+			return Promise.reject(error);
+		}
 		// Connected with nothing queued: send directly, so `maxQueueSize: 0` only disables buffering.
 		const socket = this.writableSocket();
 		if (socket) {
-			let payload: OutgoingPayload;
-			try {
-				payload = this.options.codec.encode(data);
-			} catch (error) {
-				return Promise.reject(new WebSocketClientError("SERIALIZE", toError(error).message, { cause: error }));
-			}
 			try {
 				socket.send(payload);
 				return Promise.resolve();
@@ -302,7 +309,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				this.options.logger.error?.("[WebSocketClient] sendAsync() failed, buffering:", error);
 			}
 		}
-		const sent = this.queue.pushAwaitable(data, { timeout, signal });
+		const sent = this.queue.pushAwaitable(payload, { timeout, signal });
 		this.flushQueue();
 		return sent;
 	}
@@ -582,6 +589,15 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 	// ── Helpers ───────────────────────────────────────────────────────────────
 
+	/** Encode with the codec; failures become `SERIALIZE` errors. */
+	private encode(data: Out): OutgoingPayload {
+		try {
+			return this.options.codec.encode(data);
+		} catch (error) {
+			throw new WebSocketClientError("SERIALIZE", toError(error).message, { cause: error });
+		}
+	}
+
 	/** Why sending is pointless right now: closed by the client, or reconnecting has stopped. */
 	private stoppedError(): WebSocketClientError | undefined {
 		const state = this.current;
@@ -600,12 +616,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	private flushQueue(): void {
 		const state = this.current;
 		if (state.kind !== "open" || state.connection.socket.readyState !== SOCKET_OPEN) return;
-		const { codec } = this.options;
 		try {
-			this.queue.drain(
-				(data) => codec.encode(data as Out),
-				(payload) => state.connection.socket.send(payload),
-			);
+			this.queue.drain((payload) => state.connection.socket.send(payload));
 		} catch (error) {
 			// The message stays at the head of the queue and is retried on the next open.
 			this.options.logger.error?.("[WebSocketClient] failed to send queued message:", error);

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ⚠️ Breaking changes
 - After the client stops reconnecting (`closed` with reason `exhausted`, `policy` or `fatal`), `send()` returns `false` and `sendAsync()` rejects with the stored `state.error` instead of buffering messages nobody will deliver. `connect()` re-enables sending.
+- **Default reconnect timing changed.** Delays now grow exponentially (1 s, 2 s, 4 s, … up to 30 s) with 0–300 ms jitter, instead of a fixed `reconnectRetryTimeout` (1 s) between attempts. With the defaults the client now gives up after about 3 minutes instead of about 10 seconds. The attempt counter also resets only after a connection stayed open for `resetBackoffAfter` (5 s), not on every open. To keep the old timing: `{ backoff: constantBackoff(1000, { jitter: 0 }), resetBackoffAfter: 0 }`. The legacy `reconnectRetryTimeout: 0` still disables reconnecting, but prefer `shouldReconnect: false`.
+- Messages are encoded when `send()` / `sendAsync()` is called, also while offline (previously when the queue was flushed). An unserializable value now makes `send()` return `false` and `sendAsync()` reject with `SERIALIZE` right away, instead of being dropped later with only a log line.
+- `heartbeatTimeout` works on its own and fires exactly `heartbeatTimeout` ms after the last received message (previously it was only checked on `heartbeatInterval` ticks, so it did nothing without an interval and fired up to one interval late).
 - `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
 - `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately. The same happens when `connect()` or `restart()` replaces a socket that `close()` is still closing; that event carries the code and reason given to `close()`.
@@ -53,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebSocketBinaryData` is now `BufferSource | Blob`. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 145 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
+- 150 tests (unit tests per module, behavioural tests through the public API, and integration tests against a real `ws` server) with a deterministic mock WebSocket.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
 - Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.

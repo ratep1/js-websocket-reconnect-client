@@ -1,9 +1,10 @@
 import type { Clock, TimerHandle } from "./clock";
-import { toError, WebSocketClientError } from "./errors";
+import { WebSocketClientError } from "./errors";
 import type { OutgoingPayload } from "./strategies/codec";
 
 interface QueueItem {
-	data: unknown;
+	/** Already encoded, so encoding errors surface when the message is sent, not on flush. */
+	payload: OutgoingPayload;
 	resolve?: () => void;
 	reject?: (error: Error) => void;
 	timer?: TimerHandle;
@@ -15,7 +16,7 @@ export interface AwaitableOptions {
 	signal?: AbortSignal | undefined;
 }
 
-/** Bounded FIFO of outgoing messages; awaitable items settle when written, rejected or timed out. */
+/** Bounded FIFO of encoded outgoing messages; awaitable items settle when written, rejected or timed out. */
 export class OutgoingQueue {
 	private items: QueueItem[] = [];
 
@@ -30,14 +31,14 @@ export class OutgoingQueue {
 	}
 
 	/** Fire-and-forget item. Returns `false` when the queue is full. */
-	push(data: unknown): boolean {
+	push(payload: OutgoingPayload): boolean {
 		if (this.items.length >= this.maxSize) return false;
-		this.items.push({ data });
+		this.items.push({ payload });
 		return true;
 	}
 
 	/** Item whose promise resolves once written. */
-	pushAwaitable(data: unknown, { timeout = 0, signal }: AwaitableOptions = {}): Promise<void> {
+	pushAwaitable(payload: OutgoingPayload, { timeout = 0, signal }: AwaitableOptions = {}): Promise<void> {
 		return new Promise<void>((resolve, reject) => {
 			if (signal?.aborted) {
 				reject(new WebSocketClientError("ABORTED", "sendAsync aborted", { cause: signal.reason }));
@@ -47,7 +48,7 @@ export class OutgoingQueue {
 				reject(new WebSocketClientError("QUEUE_FULL", "Outgoing queue full"));
 				return;
 			}
-			const item: QueueItem = { data, resolve, reject };
+			const item: QueueItem = { payload, resolve, reject };
 			if (timeout > 0) {
 				item.timer = this.clock.setTimeout(
 					() => this.remove(item, new WebSocketClientError("TIMEOUT", "sendAsync timeout")),
@@ -64,22 +65,11 @@ export class OutgoingQueue {
 		});
 	}
 
-	/**
-	 * Write items in order. Encoding errors reject/drop that item and continue; a write error
-	 * stops draining and keeps the item at the head for the next attempt.
-	 */
-	drain(encode: (data: unknown) => OutgoingPayload, write: (payload: OutgoingPayload) => void): void {
+	/** Write items in order. A write error stops draining and keeps the item at the head for the next attempt. */
+	drain(write: (payload: OutgoingPayload) => void): void {
 		while (this.items.length > 0) {
 			const item = this.items[0] as QueueItem;
-			let payload: OutgoingPayload;
-			try {
-				payload = encode(item.data);
-			} catch (error) {
-				this.items.shift();
-				this.settle(item, new WebSocketClientError("SERIALIZE", toError(error).message, { cause: error }));
-				continue;
-			}
-			write(payload); // throws → caller logs; item stays queued
+			write(item.payload); // throws → caller logs; item stays queued
 			this.items.shift();
 			this.settle(item);
 		}

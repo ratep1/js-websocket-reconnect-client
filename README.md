@@ -95,8 +95,8 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `parsedMessage` | `true` | Shorthand: `false` selects `rawCodec()`. |
 | `maxQueueSize` | `100` | Messages buffered while disconnected; `0` disables buffering (sending while connected still works). |
 | `resetBackoffAfter` | `5000` | ms a connection must stay open before the attempt counter resets. A quick accept-then-drop keeps backing off. `0` resets on every open. |
-| `heartbeatInterval` / `heartbeatTimeout` | `0` / `0` | Heartbeat tick, and reconnect after this much inactivity (ms). |
-| `pingMessage` | – | `string` or `() => string` sent on every heartbeat tick. |
+| `heartbeatInterval` / `heartbeatTimeout` | `0` / `0` | Send `pingMessage` every `heartbeatInterval` ms; reconnect when nothing was received for `heartbeatTimeout` ms. Independent of each other. |
+| `pingMessage` | – | `string` or `() => string` sent every `heartbeatInterval` ms. |
 | `errorPolicy` | `"notify"` | `"close"` also closes the socket on `error` (reconnect still applies). |
 | `binaryType` | – | Applied to every new socket. |
 | `WebSocketImpl` | global `WebSocket` | WebSocket constructor, e.g. from `ws`. Any class matching `WebSocketLike` works without a cast. |
@@ -136,7 +136,7 @@ Any number of listeners can subscribe. A listener that throws is logged and does
 
 | Method | Description |
 |---|---|
-| `send(data): boolean` | Sends, or buffers while offline. Returns `false` if the message was dropped, including after `close()` and once the client stopped reconnecting (see `state.error`). |
+| `send(data): boolean` | Sends, or buffers while offline. The message is encoded immediately. Returns `false` if it was dropped (unserializable, queue full), including after `close()` and once the client stopped reconnecting (see `state.error`). |
 | `sendAsync(data, { timeout = 10000, signal }?)` | Resolves once the message is handed to the socket. Rejects immediately after `close()` or once the client stopped reconnecting. |
 
 ### Errors

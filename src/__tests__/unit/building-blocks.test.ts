@@ -1,7 +1,6 @@
 import type { Clock } from "../../clock";
 import { Connection, type ConnectionEvents } from "../../connection";
 import { TypedEmitter } from "../../emitter";
-import { WebSocketClientError } from "../../errors";
 import { Heartbeat } from "../../heartbeat";
 import { HandlerSlot } from "../../legacy";
 import { OutgoingQueue } from "../../queue";
@@ -85,8 +84,6 @@ describe("TypedEmitter", () => {
 });
 
 describe("OutgoingQueue", () => {
-	const encode = (data: unknown) => String(data);
-
 	it("is bounded", () => {
 		const queue = new OutgoingQueue(1, manualClock(), vi.fn());
 		expect(queue.push("a")).toBe(true);
@@ -99,7 +96,7 @@ describe("OutgoingQueue", () => {
 		const written: unknown[] = [];
 		queue.push("a");
 		const b = queue.pushAwaitable("b");
-		queue.drain(encode, (p) => written.push(p));
+		queue.drain((p) => written.push(p));
 		await b;
 		expect(written).toEqual(["a", "b"]);
 		expect(queue.size).toBe(0);
@@ -109,28 +106,11 @@ describe("OutgoingQueue", () => {
 		const queue = new OutgoingQueue(10, manualClock(), vi.fn());
 		queue.push("a");
 		expect(() =>
-			queue.drain(encode, () => {
+			queue.drain(() => {
 				throw new Error("socket");
 			}),
 		).toThrow("socket");
 		expect(queue.size).toBe(1);
-	});
-
-	it("rejects or reports items that fail to encode, and continues", async () => {
-		const onDropped = vi.fn();
-		const queue = new OutgoingQueue(10, manualClock(), onDropped);
-		const written: unknown[] = [];
-		const failing = (data: unknown) => {
-			if (data === "bad") throw new TypeError("nope");
-			return String(data);
-		};
-		queue.push("bad");
-		const awaited = queue.pushAwaitable("bad");
-		queue.push("ok");
-		queue.drain(failing, (p) => written.push(p));
-		await expect(awaited).rejects.toMatchObject({ code: "SERIALIZE" });
-		expect(onDropped).toHaveBeenCalledWith(expect.any(WebSocketClientError));
-		expect(written).toEqual(["ok"]);
 	});
 
 	it("times out and aborts awaitable items", async () => {
@@ -170,10 +150,36 @@ describe("Heartbeat", () => {
 		heartbeat.start();
 		clock.advance(200);
 		expect(sendPing).toHaveBeenCalledTimes(2);
-		clock.advance(200);
+		clock.advance(49);
+		expect(onTimeout).not.toHaveBeenCalled();
+		clock.advance(1); // exactly `timeout` after the last activity, not on the next tick
 		expect(onTimeout).toHaveBeenCalledTimes(1);
 		clock.advance(1000);
 		expect(onTimeout).toHaveBeenCalledTimes(1);
+		expect(sendPing).toHaveBeenCalledTimes(2); // stopped on timeout
+	});
+
+	it("checks inactivity without an interval", () => {
+		const clock = manualClock();
+		const onTimeout = vi.fn();
+		new Heartbeat({ interval: 0, timeout: 300, ping: undefined }, clock, { sendPing: vi.fn(), onTimeout }).start();
+		clock.advance(300);
+		expect(onTimeout).toHaveBeenCalledTimes(1);
+	});
+
+	it("touch() before start() or after stop() schedules nothing", () => {
+		const clock = manualClock();
+		const onTimeout = vi.fn();
+		const heartbeat = new Heartbeat({ interval: 0, timeout: 10, ping: undefined }, clock, {
+			sendPing: vi.fn(),
+			onTimeout,
+		});
+		heartbeat.touch();
+		heartbeat.start();
+		heartbeat.stop();
+		heartbeat.touch();
+		clock.advance(1000);
+		expect(onTimeout).not.toHaveBeenCalled();
 	});
 
 	it("touch() postpones the timeout; stop() halts it", () => {
@@ -193,7 +199,7 @@ describe("Heartbeat", () => {
 		expect(onTimeout).not.toHaveBeenCalled();
 	});
 
-	it("does nothing with interval 0", () => {
+	it("sends no pings with interval 0", () => {
 		const clock = manualClock();
 		const sendPing = vi.fn();
 		new Heartbeat({ interval: 0, timeout: 10, ping: () => "p" }, clock, { sendPing, onTimeout: vi.fn() }).start();

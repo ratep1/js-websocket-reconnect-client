@@ -563,9 +563,13 @@ describe("send()", () => {
 		expect(MockWebSocket.last.sent).toEqual(["important"]);
 	});
 
-	it("drops unserializable queued messages without blocking the rest", async () => {
+	it("rejects unserializable messages while offline too, without blocking the rest", async () => {
 		const client = createClient();
-		client.send(undefined);
+		const circular: Record<string, unknown> = {};
+		circular.self = circular;
+		expect(client.send(undefined)).toBe(false);
+		expect(client.send(circular)).toBe(false);
+		expect(client.getQueueSize()).toBe(0);
 		client.send("ok");
 		await connectOpen(client);
 		expect(MockWebSocket.last.sent).toEqual(["ok"]);

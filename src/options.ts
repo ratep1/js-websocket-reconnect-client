@@ -40,7 +40,10 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 	 * and eventually exhausts the attempts. `0` resets on every open. Default: `5000`.
 	 */
 	resetBackoffAfter?: number;
-	/** @deprecated Use `backoffBase` or `backoff`. Used as `backoffBase` when that is not set. */
+	/**
+	 * @deprecated Use `backoffBase` or `backoff`. Used as `backoffBase` when that is not set.
+	 * `0` keeps its old meaning, no reconnect (prefer `shouldReconnect: false`).
+	 */
 	reconnectRetryTimeout?: number;
 	/** Shorthand: `false` selects `rawCodec()`. Ignored when `codec` is set. Default: `true`. */
 	parsedMessage?: boolean;
@@ -49,11 +52,15 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 
 	/** Messages buffered while not connected. `0` disables buffering. Default: `100`. */
 	maxQueueSize?: number;
-	/** Heartbeat tick in ms: sends `pingMessage` and checks inactivity. `0` disables. Default: `0`. */
+	/** Send `pingMessage` every this many ms. `0` disables pings. Default: `0`. */
 	heartbeatInterval?: number;
-	/** Reconnect when nothing was received for this many ms. `0` disables the check. Default: `0`. */
+	/**
+	 * Reconnect when nothing was received for this many ms. Works on its own; combine it with
+	 * `heartbeatInterval` + `pingMessage` so an idle but healthy server has something to answer.
+	 * `0` disables the check. Default: `0`.
+	 */
 	heartbeatTimeout?: number;
-	/** Sent on every heartbeat tick, as-is. Default: none. */
+	/** Sent every `heartbeatInterval` ms, as-is. Default: none. */
 	pingMessage?: string | (() => string);
 	/**
 	 * On a socket `error` event: `'notify'` (default) only emits `error` — browsers follow up with
@@ -120,6 +127,10 @@ export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out>
 	const given = stripUndefined(options);
 	const backoffBase = given.backoffBase ?? given.reconnectRetryTimeout ?? DEFAULTS.backoffBase;
 	const flat = { ...DEFAULTS, ...given, backoffBase };
+	// Legacy: `reconnectRetryTimeout: 0` disabled reconnecting in 0.0.x.
+	if (given.reconnectRetryTimeout === 0 && given.backoffBase === undefined && given.backoff === undefined) {
+		flat.shouldReconnect = false;
+	}
 	const legacyPolicy = given.shouldReconnectOnClose;
 
 	return {
