@@ -5,7 +5,7 @@
 	"repository": "https://github.com/ratep1/js-websocket-reconnect-client.git",
 	"author": "ratep1 <petar.maric18@gmail.com>",
 	"license": "MIT",
-	"packageManager": "yarn@4.10.3",
+	"packageManager": "yarn@4.19.0",
 	"main": "dist/index.cjs",
 	"module": "dist/index.esm.js",
 	"types": "dist/index.d.ts",
@@ -27,7 +27,7 @@
 	],
 	"type": "module",
 	"scripts": {
-		"build": "vite build && vite build --mode legacy && node scripts/build-cjs-types.mjs",
+		"build": "vite build && vite build --mode legacy && yarn build:types",
 		"build:watch": "vite build --watch",
 		"test": "vitest run",
 		"test:watch": "vitest",
@@ -51,23 +51,24 @@
 		"version:patch": "npm version patch --no-git-tag-version",
 		"version:minor": "npm version minor --no-git-tag-version",
 		"version:major": "npm version major --no-git-tag-version",
-		"prepare": "husky"
+		"prepare": "husky",
+		"build:types": "tsc -p tsconfig.build.json && api-extractor run --local && rimraf dist/types && node scripts/build-cjs-types.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.2.6",
-		"@types/node": "^24.8.1",
-		"@vitest/coverage-v8": "^3.2.4",
-		"@vitest/ui": "^3.2.4",
+		"@biomejs/biome": "^2.6.12",
+		"@microsoft/api-extractor": "^7.61.2",
+		"@types/node": "^26.6.12",
+		"@vitest/coverage-v8": "^5.1.2",
+		"@vitest/ui": "^5.1.2",
 		"husky": "^9.1.7",
-		"lint-staged": "^16.2.4",
-		"rimraf": "^6.0.1",
-		"typescript": "^5.9.3",
-		"vite": "7.1.11",
-		"vite-plugin-dts": "^4.5.4",
-		"vitest": "^3.2.4"
+		"lint-staged": "^17.7.1",
+		"rimraf": "^6.1.6",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.5",
+		"vitest": "^5.1.2"
 	},
 	"engines": {
-		"node": ">=20.0.0"
+		"node": ">=22.12.0"
 	},
 	"keywords": [
 		"websocket",

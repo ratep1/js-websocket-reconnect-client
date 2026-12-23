@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] (planned as 0.1.0)
 
 ### ⚠️ Breaking changes
+- Requires Node.js 22.12+ (Node 20 is end-of-life; Vitest 5 and lint-staged 17 no longer support it).
 - `send()` sends strings as-is (previously they were JSON-encoded, so `"hi"` went out as `"\"hi\""`). Binary data (`ArrayBuffer`, typed arrays, `Blob`) is sent unchanged.
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
 - `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately.
@@ -43,13 +44,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `send()` while connecting threw and dropped the message.
 - No feedback when reconnect attempts were exhausted.
 - Type errors under `strict` (`tsc` failed on `getCurrentState()`).
+- `WebSocketBinaryData` is now `BufferSource | Blob`. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
 - 120 tests (unit tests per module plus behavioural tests through the public API) with a deterministic mock WebSocket.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`).
 - Fixed `scripts/bump-version.sh` (it used Yarn 1 syntax). Husky runs the local `lint-staged`.
 - Release workflow: semver validation, already-published check, tag pushed only after a successful publish, npm provenance, bot identity, explicit permissions.
-- CI on Node 20/22/24. Codecov upload no longer fails the build when the token is missing.
+- CI on Node 22/24/26. Codecov upload no longer fails the build when the token is missing.
+- Upgraded all dependencies to their latest majors: TypeScript 7 (native compiler), Vite 8 (Rolldown), Vitest 5, Biome 2.6, lint-staged 17, `@types/node` 26, Yarn 4.19, plus all GitHub Actions (checkout/setup-node v7, codecov v7, action-gh-release v3, create-pull-request v8, sticky-pull-request-comment v4).
+- Type declarations are now built by `tsc` (TS 7) and bundled by API Extractor directly, replacing `vite-plugin-dts`, which cannot run on TypeScript 7. The published typings still work with TypeScript 5.4+.
 - `package.json` version synced with npm (it was 0.0.14 while npm had 0.0.15).
 
 ## [0.0.15] - 2025-10-29

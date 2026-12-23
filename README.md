@@ -156,7 +156,7 @@ try {
 
 ## 🧪 Development
 
-Requires Node.js 20+ and Yarn 4 (via Corepack: `corepack enable`).
+Requires Node.js 22.12+ and Yarn 4 (via Corepack: `corepack enable`).
 
 ```bash
 git clone https://github.com/ratep1/js-websocket-reconnect-client.git

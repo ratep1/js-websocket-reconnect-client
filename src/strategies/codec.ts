@@ -1,5 +1,5 @@
-/** Binary payloads accepted by `WebSocket.send()`. */
-export type WebSocketBinaryData = ArrayBufferLike | ArrayBufferView | Blob;
+/** Binary payloads accepted by `WebSocket.send()` (`SharedArrayBuffer`-backed data is not allowed by the spec). */
+export type WebSocketBinaryData = BufferSource | Blob;
 export type OutgoingPayload = string | WebSocketBinaryData;
 
 /** Converts outgoing values to wire payloads and incoming payloads to values. */
@@ -14,7 +14,6 @@ export function isWirePayload(data: unknown): data is OutgoingPayload {
 		typeof data === "string" ||
 		data instanceof ArrayBuffer ||
 		ArrayBuffer.isView(data) ||
-		(typeof SharedArrayBuffer !== "undefined" && data instanceof SharedArrayBuffer) ||
 		(typeof Blob !== "undefined" && data instanceof Blob)
 	);
 }
