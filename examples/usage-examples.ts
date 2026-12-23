@@ -1,99 +1,77 @@
-import WebSocketClient from '../src/index';
+import WebSocketClient, { constantBackoff, WebSocketClientError } from "../src/index";
 
-// Example 1: Basic Usage
-console.log('🚀 Example 1: Basic WebSocket Client');
+const ECHO_URL = "wss://echo.websocket.events";
 
-const basicClient = new WebSocketClient('wss://echo.websocket.events');
+// Example 1: Basic usage
+const basic = new WebSocketClient(ECHO_URL);
 
-basicClient.addOnOpenHandler(() => {
-  console.log('✅ Connected to echo server');
-  basicClient.send({ message: 'Hello from TypeScript client!' });
+basic.addOnOpenHandler(() => {
+	console.log("✅ connected");
+	basic.send({ message: "Hello from TypeScript!" }); // objects are JSON-encoded
+	basic.send("plain text"); // strings are sent as-is
+});
+basic.addOnMessageHandler((message) => console.log("📥", message));
+basic.addOnCloseHandler((event) => console.log("❌ closed", event.code, event.reason));
+basic.addOnErrorHandler((event) => console.error("⚠️ error", event));
+
+// connect() returns a promise; it rejects if this attempt fails (reconnects continue in the background)
+basic.connect().catch((error) => console.warn("first attempt failed:", error.message));
+
+// Example 2: Backoff, buffering, heartbeat
+const advanced = new WebSocketClient(ECHO_URL, undefined, {
+	backoffBase: 500, // 500ms, 1s, 2s, 4s, ... capped at backoffMax
+	backoffMax: 10_000,
+	backoffJitter: 250,
+	reconnectRetryMaxNumber: 0, // never give up
+	maxQueueSize: 50, // messages sent while offline are delivered after reconnect
+	heartbeatInterval: 5_000,
+	heartbeatTimeout: 15_000, // reconnect if nothing is received for 15s
+	pingMessage: () => JSON.stringify({ type: "ping", at: Date.now() }),
+	reconnectPolicy: (event) => event.code < 4000, // 4xxx = app-level "go away"
+	debug: true,
 });
 
-basicClient.addOnMessageHandler((message, event) => {
-  console.log('📥 Received:', message);
+advanced.on("reconnectfailed", ({ attempts }) => console.error(`gave up after ${attempts} attempts`));
+
+// Buffered until the socket opens
+advanced.send({ type: "hello" });
+advanced
+	.sendAsync({ type: "important" }, 5_000)
+	.then(() => console.log("📤 important message handed to the socket"))
+	.catch((error) => console.error("not sent:", error.message));
+
+void advanced.connect();
+
+// Example 3: Node.js (no global WebSocket before Node 22) — inject an implementation:
+//
+//   import WS from "ws";
+//   const nodeClient = new WebSocketClient("ws://localhost:8080", undefined, { WebSocketImpl: WS });
+
+// Example 4: State machine, typed messages, strategies, typed errors
+type ServerMessage = { type: "echo"; text: string };
+type ClientMessage = { type: "say"; text: string };
+
+const typed = new WebSocketClient<ServerMessage, ClientMessage>(ECHO_URL, undefined, {
+	backoff: constantBackoff(2_000, { maxAttempts: 5 }),
+	reconnectPolicy: (event, attempt) => event.code !== 4001 && attempt <= 5,
 });
 
-basicClient.addOnCloseHandler((event) => {
-  console.log('❌ Connection closed:', event.code, event.reason);
-});
+typed.on("statechange", ({ next }) => console.log("state:", next.kind));
+const offMessage = typed.on("message", ({ data }) => console.log("echo:", data.text));
+typed.on("reconnecting", ({ attempt, delay }) => console.log(`retry #${attempt} in ${delay}ms`));
 
-basicClient.addOnErrorHandler((event) => {
-  console.error('⚠️ Error occurred:', event);
-});
+const controller = new AbortController();
+setTimeout(() => controller.abort(), 3_000);
+typed
+	.sendAsync({ type: "say", text: "hi" }, { signal: controller.signal })
+	.catch((error) => error instanceof WebSocketClientError && console.warn("not sent:", error.code));
+void typed.connect();
 
-// Connect
-basicClient.connect();
-
-// Example 2: Advanced Configuration
-console.log('\n🔧 Example 2: Advanced Configuration');
-
-const advancedClient = new WebSocketClient(
-  'wss://echo.websocket.events',
-  ['echo-protocol'],
-  {
-    shouldReconnect: true,
-    reconnectRetryTimeout: 2000,
-    reconnectRetryMaxNumber: 5,
-    parsedMessage: true,
-    debug: true
-  }
-);
-
-advancedClient.addOnOpenHandler(() => {
-  console.log('🔗 Advanced client connected');
-  
-  // Send different types of messages
-  advancedClient.send({ type: 'greeting', text: 'Hello!' });
-  advancedClient.send({ type: 'data', numbers: [1, 2, 3, 4, 5] });
-  advancedClient.send({ type: 'timestamp', time: new Date().toISOString() });
-});
-
-advancedClient.addOnMessageHandler((message) => {
-  console.log('📨 Advanced client received:', message);
-});
-
-// Connect after a delay
-setTimeout(() => {
-  advancedClient.connect();
-}, 2000);
-
-// Example 3: Connection Management
-console.log('\n⚙️ Example 3: Connection Management');
-
-const managedClient = new WebSocketClient('wss://echo.websocket.events');
-
-managedClient.addOnOpenHandler(() => {
-  console.log('🟢 Managed client connected');
-  console.log('📊 Connection state:', managedClient.getCurrentState());
-  console.log('🌐 URL:', managedClient.getUrl());
-  console.log('📡 Protocol:', managedClient.getProtocol());
-  
-  // Send a message
-  const success = managedClient.send({ action: 'ping' });
-  console.log('📤 Message sent successfully:', success);
-});
-
-managedClient.addOnMessageHandler((message) => {
-  console.log('📬 Managed client received:', message);
-  
-  // Close after receiving response
-  setTimeout(() => {
-    console.log('🔄 Restarting connection...');
-    managedClient.restart();
-  }, 1000);
-});
-
-// Connect the managed client
-setTimeout(() => {
-  managedClient.connect();
-}, 4000);
-
-// Cleanup after examples
-setTimeout(() => {
-  console.log('\n🧹 Cleaning up connections...');
-  basicClient.close();
-  advancedClient.close();
-  managedClient.close();
-  console.log('✨ Examples completed!');
-}, 10000);
+// Cleanup
+setTimeout(async () => {
+	basic.close();
+	offMessage();
+	typed.close();
+	await advanced.shutdown();
+	console.log("✨ done");
+}, 10_000);

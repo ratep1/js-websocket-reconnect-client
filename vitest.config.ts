@@ -1,16 +1,16 @@
-/// <reference types="vitest" />
-/// <reference types="vitest/globals" />
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
 	test: {
 		globals: true,
-		environment: "jsdom",
+		environment: "node",
 		setupFiles: ["./src/test-setup.ts"],
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "json", "html", "lcov", "cobertura"],
+			include: ["src/**/*.ts"],
 			exclude: [
+				"src/**/__tests__/**",
 				"node_modules/",
 				"dist/",
 				"coverage/",
@@ -23,7 +23,7 @@ export default defineConfig({
 				"**/*.md",
 				"src/test-setup.ts",
 				"examples/",
-				"vite.config.ts",
+				"tsdown.config.ts",
 				"vitest.config.ts",
 				"biome.json",
 				"tsconfig.json",
@@ -35,7 +35,7 @@ export default defineConfig({
 				".yarnrc.yml",
 			],
 		},
-		include: ["src/**/__tests__/*.test.ts"],
+		include: ["src/**/__tests__/**/*.test.ts"],
 		exclude: ["node_modules/", "dist/", "examples/", ".yarn/", ".github/", ".husky/", "coverage/", "**/*.md"],
 	},
 });

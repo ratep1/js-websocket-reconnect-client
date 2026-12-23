@@ -2,78 +2,94 @@ name: CI/CD
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [main, develop]
   pull_request:
-    branches: [ master, main ]
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    
+
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20.x]
-    
-    steps:
-    - uses: actions/checkout@v4
-    
-    - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v4
-      with:
-        node-version: ${{ matrix.node-version }}
-        cache: 'yarn'
-    
-    - name: Enable Corepack
-      run: corepack enable
-    
-    - name: Install dependencies
-      run: yarn install --immutable
-    
-    - name: Run Biome checks
-      run: yarn check
-    
-    - name: Run tests with coverage
-      run: yarn test:coverage
-    
-    - name: Build with Vite
-      run: yarn build
-    
-    - name: Upload coverage to Codecov
-      if: matrix.node-version == '20.x' && github.event_name == 'push'
-      uses: codecov/codecov-action@v4
-      with:
-        token: ${{ secrets.CODECOV_TOKEN }}
-        file: ./coverage/lcov.info
-        flags: unittests
-        name: codecov-ci
-        fail_ci_if_error: true
-        verbose: true
+        node-version: [22.x, 24.x, 26.x]
 
-  publish:
-    needs: test
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Biome checks
+        run: yarn check
+
+      - name: Type check
+        run: yarn typecheck
+
+      - name: Tests with coverage
+        run: yarn test:coverage
+
+      - name: Build
+        run: yarn build
+
+      - name: Package checks (publint, are-the-types-wrong)
+        run: yarn check:package
+
+      - name: Bundle size
+        run: yarn size
+
+      - name: Upload coverage to Codecov
+        if: matrix.node-version == '24.x' && github.event_name == 'push'
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/lcov.info
+          flags: unittests
+          fail_ci_if_error: false
+
+  # The package supports Node.js 20+ (engines), while development needs 22.12+.
+  # Build on 24, then load the packed package on 20 with CJS and ESM.
+  node20-smoke:
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
-    
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-    - name: Use Node.js 20.x
-      uses: actions/setup-node@v4
-      with:
-        node-version: 20.x
-        cache: 'yarn'
-        registry-url: 'https://registry.npmjs.org'
-    
-    - name: Enable Corepack
-      run: corepack enable
-    
-    - name: Install dependencies
-      run: yarn install --immutable
-    
-    - name: Build
-      run: yarn build
-    
-    - name: Publish to NPM
-      run: yarn publish
-      env:
-        NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Enable Corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: "yarn"
+
+      - name: Install and build
+        run: yarn install --immutable && yarn build && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20.x
+
+      - name: Load the package on Node 20
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm init -y >/dev/null
+          npm install --no-save ./js-websocket-reconnect-client-*.tgz ws
+          node -e "const C = require('js-websocket-reconnect-client'); const WS = require('ws'); if (typeof C !== 'function' || typeof C.jsonCodec !== 'function') process.exit(1); new C('ws://127.0.0.1:1', undefined, { WebSocketImpl: WS, logger: {} }).close();"
+          node --input-type=module -e "import C, { WebSocketClient, rawCodec } from 'js-websocket-reconnect-client'; if (C !== WebSocketClient || typeof rawCodec !== 'function') process.exit(1);"

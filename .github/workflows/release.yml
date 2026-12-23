@@ -1,0 +1,148 @@
+name: Release
+
+# Manual release: bumps the version, publishes to npm, then tags, creates a GitHub release
+# and opens a PR with the version bump (the default branch is protected, so nothing is pushed to it).
+on:
+  workflow_dispatch:
+    inputs:
+      version_type:
+        description: "Version increment type"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - custom
+      custom_version:
+        description: "Custom version, e.g. 0.1.0 or 0.1.0-beta.1 (only if version_type is custom)"
+        required: false
+        type: string
+      tag:
+        description: "npm dist-tag"
+        required: false
+        default: "latest"
+        type: choice
+        options:
+          - latest
+          - beta
+          - next
+          - alpha
+      dry_run:
+        description: "Dry run (build and pack, but do not publish, tag or open a PR)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write # npm provenance
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: "yarn"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Determine new version
+        id: version
+        env:
+          VERSION_TYPE: ${{ inputs.version_type }}
+          CUSTOM_VERSION: ${{ inputs.custom_version }}
+        run: |
+          if [ "$VERSION_TYPE" = "custom" ]; then
+            if ! echo "$CUSTOM_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "::error::custom_version '$CUSTOM_VERSION' is not a valid semver version"
+              exit 1
+            fi
+            npm version "$CUSTOM_VERSION" --no-git-tag-version --no-commit-hooks
+          else
+            npm version "$VERSION_TYPE" --no-git-tag-version --no-commit-hooks
+          fi
+          new_version=$(node -p "require('./package.json').version")
+          name=$(node -p "require('./package.json').name")
+          if npm view "$name@$new_version" version >/dev/null 2>&1; then
+            echo "::error::$name@$new_version is already published"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$new_version" >/dev/null 2>&1; then
+            echo "::error::tag v$new_version already exists"
+            exit 1
+          fi
+          echo "New version: $new_version"
+          echo "version=$new_version" >> "$GITHUB_OUTPUT"
+
+      - name: Quality checks, tests and build
+        run: yarn prepublishOnly
+
+      - name: Commit version bump (local only)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(release): v${{ steps.version.outputs.version }}"
+
+      - name: Dry run publish
+        if: ${{ inputs.dry_run }}
+        run: npm publish --dry-run --tag "${{ inputs.tag }}" --ignore-scripts
+
+      - name: Publish to npm
+        if: ${{ !inputs.dry_run }}
+        run: npm publish --tag "${{ inputs.tag }}" --provenance --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # Tag only after a successful publish, so a failed publish never leaves a dangling tag.
+      - name: Tag release commit
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git tag -a "v${{ steps.version.outputs.version }}" -m "Release v${{ steps.version.outputs.version }}"
+          git push origin "v${{ steps.version.outputs.version }}"
+
+      - name: Create GitHub Release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: "v${{ steps.version.outputs.version }}"
+          name: "v${{ steps.version.outputs.version }}"
+          generate_release_notes: true
+          prerelease: ${{ inputs.tag != 'latest' }}
+          body: |
+            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for details.
+
+            ```bash
+            npm install js-websocket-reconnect-client@${{ steps.version.outputs.version }}
+            ```
+
+      # Note: PRs opened with GITHUB_TOKEN do not trigger other workflows. Use a PAT secret
+      # instead of GITHUB_TOKEN here if CI should run on the version-bump PR.
+      - name: Open version bump PR
+        if: ${{ !inputs.dry_run }}
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: "release/v${{ steps.version.outputs.version }}"
+          title: "chore(release): v${{ steps.version.outputs.version }}"
+          body: "Version bump for the published release v${{ steps.version.outputs.version }}."
+          labels: release

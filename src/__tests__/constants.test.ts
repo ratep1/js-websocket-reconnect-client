@@ -1,4 +1,5 @@
 import { BINARY_TYPES, STATES } from "../constants";
+import { MockWebSocket } from "./helpers/MockWebSocket";
 
 describe("Constants", () => {
 	describe("STATES", () => {
@@ -9,11 +10,11 @@ describe("Constants", () => {
 			expect(STATES[3]).toBe("CLOSED");
 		});
 
-		it("should match WebSocket constants", () => {
-			expect(STATES[WebSocket.CONNECTING]).toBe("CONNECTING");
-			expect(STATES[WebSocket.OPEN]).toBe("OPEN");
-			expect(STATES[WebSocket.CLOSING]).toBe("CLOSING");
-			expect(STATES[WebSocket.CLOSED]).toBe("CLOSED");
+		it("should match the WebSocket readyState constants", () => {
+			expect(STATES[MockWebSocket.CONNECTING]).toBe("CONNECTING");
+			expect(STATES[MockWebSocket.OPEN]).toBe("OPEN");
+			expect(STATES[MockWebSocket.CLOSING]).toBe("CLOSING");
+			expect(STATES[MockWebSocket.CLOSED]).toBe("CLOSED");
 		});
 
 		it("should have exactly 4 states", () => {
