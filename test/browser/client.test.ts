@@ -25,6 +25,21 @@ it("buffers, connects and round-trips JSON and binary messages", async () => {
 	expect([...new Uint8Array((await message).data as ArrayBuffer)]).toEqual([1, 2, 3]);
 });
 
+it("sends binary data created in an iframe as binary", async () => {
+	const frame = document.body.appendChild(document.createElement("iframe"));
+	const { Uint8Array: ForeignArray, Blob: ForeignBlob } = frame.contentWindow as unknown as typeof globalThis;
+	const bytes = new ForeignArray([1, 2, 3]);
+	expect(bytes).not.toBeInstanceOf(Uint8Array);
+	const client = create({ binaryType: "arraybuffer" });
+	await client.connect();
+	for (const data of [bytes, bytes.buffer, new ForeignBlob([bytes])]) {
+		const message = next(client, "message");
+		await client.sendAsync(data);
+		expect([...new Uint8Array((await message).data as ArrayBuffer)]).toEqual([1, 2, 3]);
+	}
+	frame.remove();
+});
+
 it("reconnects after the connection drops and delivers what was sent meanwhile", async () => {
 	const client = create();
 	await client.connect();

@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `connect()` returns a `Promise<void>`. If the promise is ignored, no unhandled rejection is raised.
 - `restart()` and a heartbeat timeout report a synthetic close event to `onClose`, because the old socket is replaced immediately. The same happens when `connect()` or `restart()` replaces a socket that `close()` is still closing; that event carries the code and reason given to `close()`. Synthetic events have no `target` (`null`), so read the address from `client.url`.
 - Getters return `null` without a socket, and are typed accordingly (previously `any`).
-- **Invalid options now throw** a `WebSocketClientError` with the code `INVALID_OPTIONS` from the constructor. This affects plain JavaScript and values from configuration: numeric strings (`"5000"`), `NaN`, negative numbers, `null`, strings instead of booleans, an unknown `errorPolicy`, a `backoffMax` below `backoffBase`. They used to be accepted silently; a negative or `NaN` delay, for example, reconnected in a loop without a pause.
+- **Invalid options now throw** a `WebSocketClientError` with the code `INVALID_OPTIONS` from the constructor. This affects plain JavaScript and values from configuration: numeric strings (`"5000"`), `NaN`, negative numbers, `null`, strings instead of booleans, an unknown `errorPolicy`, a `backoffMax` below `backoffBase`, a fractional `maxQueueSize` or number of attempts, and a `clock`, `codec`, `backoff` or `logger` without its methods. An invalid `timeout` rejects `sendAsync()` and `shutdown()` the same way (the client still closes). They used to be accepted silently; a negative or `NaN` delay, for example, reconnected in a loop without a pause.
 - `debug: true` logs state changes through `logger.debug` (by default `console.debug`, which Chrome hides unless "Verbose" is on), not every event through `console.log`. Use `on()` to log messages and close codes.
 - `reconnect()` was removed. Use `connect()`, or `restart()` to replace a live connection. Automatic reconnects need no call.
 - The public `shouldClose` / `shouldRestart` fields were removed, and `webSocket` / `retryNumber` are now read-only getters (an assignment is ignored, or a `TypeError` in strict mode, which includes ES modules). `url`, `protocols` and `options` are `readonly` in the typings.
@@ -58,12 +58,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `off(type, fn)` did not remove a listener added with `once(type, fn)`.
 - `WebSocketBinaryData` is now `BufferSource | Blob`, and `SharedArrayBuffer`-backed or detached (transferred) buffers are rejected with `SERIALIZE` instead of throwing. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
+- Code that runs inside an operation of the client can change its state safely; the latest decision wins:
+  - Messages stay queued when the socket starts closing while the queue is being written. They used to be reported as sent and were lost.
+  - `close()`, `restart()` and `connect()` called from `reconnectPolicy` or `backoff` are no longer overwritten by the retry.
+  - A message whose encoding (`toJSON()`, a getter, a codec) closes the client or aborts the signal is dropped instead of being buffered for a later connection.
+  - A socket implementation that calls `onclose` from inside `close()`, or that cannot be closed, no longer leaves the client in `closing`.
+  - A logger that throws no longer interrupts the client. Dropped messages are logged together in one line.
+- `shutdown()` leaves nothing behind after its timeout, and waits only for its own connection.
+- A socket implementation that throws while its handlers or `binaryType` are set ends in `closed` with `INVALID_SOCKET`, instead of throwing from `connect()` and leaving the socket open.
+- Correcting the system clock no longer resets or prolongs the backoff.
+- Binary data from another window or iframe is sent as binary instead of as JSON.
+- Clearing a legacy `onX` handler no longer removes the same function added with `on()`.
+
 ### Tooling
-- 273 tests with a deterministic mock WebSocket and a real `ws` server, including property-based tests (random sequences of calls and events) and a chaos test (randomly dropped connections). The built package is also tested in Chromium, Firefox and WebKit, and on Node.js, Bun and Deno. Mutation testing runs on every PR that changes the source or its tests.
+- 360+ tests with a deterministic mock WebSocket and a real `ws` server, including property-based tests (random sequences of calls and events) and a chaos test (randomly dropped connections). The built package is also tested in Chromium, Firefox and WebKit, and on Node.js, Bun and Deno. Mutation testing runs on every PR that changes the source or its tests.
 - The built package is checked before every release: publint, are-the-types-wrong, ES2020 syntax, bundle size, typings for ESM and CommonJS consumers, README examples, and a report of the public API (`docs/api`) that makes API changes visible in review.
 - Releases use release-please: version, changelog, tag and GitHub release come from Conventional Commits, and npm publishing runs in a separate job with provenance and trusted publishing. This replaces the manual version bump and its scripts.
 - The source can be published to JSR as `@ratep1/js-websocket-reconnect-client`, and API docs are generated with TypeDoc.
-- CI: coverage thresholds, unused code (knip), duplicate and vulnerable dependencies, CodeQL, OpenSSF Scorecard, workflow linting, actions pinned to commits, and a bundle size comparison on every PR. Dependabot updates go to `develop`.
+- CI: coverage thresholds, tests of the CI scripts, unused code (knip), duplicate and vulnerable dependencies, CodeQL, OpenSSF Scorecard, workflow linting, actions pinned to commits, and a bundle size comparison on every PR. Dependabot updates go to `develop`.
 - `yarn typecheck`. The Biome 2 fix scripts were broken (`--apply` → `--write`). Husky runs the local `lint-staged`.
 - Development requires Node.js 22.12+ (`devEngines`, `.nvmrc`), because Vitest 5 and lint-staged 17 no longer support Node 20. The published package itself still supports Node.js 20+ (`engines`), with `WebSocketImpl` from `ws` where there is no global `WebSocket`; CI smoke-tests the built package on Node 20.
 - CI on Node 22/24/26. Codecov upload no longer fails the build when the token is missing.
