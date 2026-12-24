@@ -1,158 +1,45 @@
-# Publishing Guide
+# Publishing guide
 
-This guide explains how to publish new versions of the WebSocket client library.
+Releases are automated with [release-please](https://github.com/googleapis/release-please). Nobody edits the version by hand: it comes from the commit messages since the last release (`fix:` → patch, `feat:` → minor, breaking → major, or minor before 1.0).
 
-## 🚀 Automated Publishing (Recommended)
+## Releasing
 
-### GitHub Release (Preferred)
-1. Create a new release on GitHub with a semantic version tag (e.g., `v0.0.15`)
-2. The release workflow will automatically:
-   - Run tests and build
-   - Publish to npm
-   - Update changelog
-   - Create GitHub release notes
+1. Merge `develop` into `main` with a **merge commit** (not squash, so the individual commits stay visible to release-please).
+2. The **Release** workflow opens or updates a PR called `chore(main): release X.Y.Z` with the new version in `package.json` and `jsr.json`, and a new `CHANGELOG.md` section. Edit the changelog text in that PR if needed, right before merging: later pushes to `main` regenerate it.
+3. Merge that PR. The workflow tags `vX.Y.Z`, creates the GitHub release, runs `yarn prepublishOnly` on the tag and publishes the tarball to npm with provenance, then to JSR and GitHub Pages if they are enabled.
+4. Merge `main` back into `develop` (merge commit), so `develop` has the new version and changelog.
 
-### Push to Master
-Publishing happens automatically when you push to the `master` branch:
-- Tests must pass
-- Build must succeed
-- Publishes with current version in `package.json`
+The dist-tag follows the version: `1.2.3` → `latest`, `1.2.3-beta.1` → `beta`. To force a version, add `Release-As: 0.2.0-beta.1` to the body of a commit that reaches `main`.
 
-## 🛠️ Manual Publishing
+**If publishing fails** after the tag was created: fix the cause (for example the npm credentials), then run **Actions → Release → Run workflow**, choose the tag `vX.Y.Z` under "Use workflow from", and turn `dry_run` off. Targets that already have the version are skipped. The run uses the workflow file from that tag, so if the workflow itself is broken, release a new version instead. With `dry_run` on (the default) it only builds, checks and lists the package, from any branch.
 
-### Quick Commands
+**0.1.0:** the generated section goes above the handwritten "0.1.0 in detail" section, which stays as the migration guide.
+
+## One-time setup
+
+| What | Where | Then |
+|---|---|---|
+| npm trusted publisher | npmjs.com → package → Settings → Trusted publisher: GitHub Actions, `ratep1/js-websocket-reconnect-client`, workflow `release.yml` | After the first release that used it, delete the `NPM_TOKEN` secret |
+| CI on release PRs (optional) | Secret `RELEASE_PLEASE_TOKEN`: fine-grained PAT for this repository with contents, issues and pull requests write. PRs opened with the default token do not trigger CI | |
+| JSR | jsr.io: create the scope `@ratep1` and the package `js-websocket-reconnect-client`, link this repository | Repository variable `JSR_PUBLISH=true` |
+| API docs on GitHub Pages | Settings → Pages → Source: GitHub Actions. To allow manual runs on a tag, also add the tag rule `v*` in Settings → Environments → `github-pages` | Repository variable `DOCS_PAGES=true` |
+| Preview package for every PR | Install the [pkg.pr.new](https://github.com/apps/pkg-pr-new) GitHub App | Repository variable `PKG_PR_NEW=true` |
+| Private vulnerability reports | Settings → Advanced Security → Private vulnerability reporting | |
+
+`CODECOV_TOKEN` is optional; without it the coverage upload is skipped.
+
+## Publishing by hand
+
+Only if GitHub Actions is unavailable. Check out the release tag, then:
 
 ```bash
-# Check current version
-yarn version:check
-
-# Dry run (see what would be published)
-yarn publish:dry
-
-# Publish beta version
-yarn publish:beta
-
-# Publish next version  
-yarn publish:next
-
-# Manual interactive publishing
-yarn release:manual
+yarn publish:dry      # all checks, then npm publish --dry-run
+yarn release          # latest (publish:beta and publish:next use those dist-tags)
 ```
 
-### Step-by-Step Manual Process
+`prepublishOnly` runs `clean → check → typecheck → test → build → check:package → size`. The publish scripts run it once and then call `npm publish --ignore-scripts`, so it does not run twice.
 
-1. **Ensure you're on master and up to date:**
-   ```bash
-   git checkout master
-   git pull origin master
-   ```
+## Troubleshooting
 
-2. **Run full test suite:**
-   ```bash
-   yarn test:coverage
-   ```
-
-3. **Update version (choose one):**
-   ```bash
-   yarn version:patch  # 0.0.14 → 0.0.15
-   yarn version:minor  # 0.0.14 → 0.1.0  
-   yarn version:major  # 0.0.14 → 1.0.0
-   ```
-
-4. **Publish:**
-   ```bash
-   yarn release:manual  # Interactive script
-   # OR
-   yarn release        # Direct publish
-   ```
-
-5. **Push version commit and tag:**
-   ```bash
-   git push origin master --tags
-   ```
-
-## 🔒 Prerequisites
-
-### NPM Authentication
-```bash
-npm login
-# OR set NPM_TOKEN environment variable
-export NPM_TOKEN=your_npm_token
-```
-
-### Required Secrets (for CI)
-- `NPM_TOKEN` - NPM authentication token
-- `CODECOV_TOKEN` - Code coverage reporting
-
-## 📋 Pre-Publish Checklist
-
-The `prepublishOnly` script automatically runs:
-- ✅ Clean previous build (`yarn clean`)
-- ✅ Lint and format check (`yarn check`)  
-- ✅ Full test suite (`yarn test`)
-- ✅ Production build (`yarn build`)
-
-## 🎯 Publishing Tags
-
-- `latest` (default) - Stable releases
-- `beta` - Beta releases (`yarn publish:beta`)
-- `next` - Next/experimental releases (`yarn publish:next`)
-
-## 🐛 Troubleshooting
-
-### Common Issues
-
-1. **Version already exists:**
-   ```bash
-   yarn version:patch  # Bump version first
-   ```
-
-2. **Tests failing:**
-   ```bash
-   yarn test:coverage  # Fix failing tests
-   ```
-
-3. **Build errors:**
-   ```bash
-   yarn clean && yarn build  # Clean rebuild
-   ```
-
-4. **Authentication issues:**
-   ```bash
-   npm login  # Re-authenticate
-   ```
-
-### Emergency Unpublish
-```bash
-# Only within 24 hours of publishing
-npm unpublish js-websocket-reconnect-client@0.0.15
-```
-
-## 📊 Post-Publish Verification
-
-1. **Check npm:**
-   ```bash
-   npm view js-websocket-reconnect-client
-   ```
-
-2. **Test installation:**
-   ```bash
-   npm install js-websocket-reconnect-client@latest
-   ```
-
-3. **Verify GitHub release:** Check releases page for automated release
-
-4. **Monitor downloads:** Check npm package page for download stats
-
-## ⚠️ Important Notes
-
-### Protected Branch Policy
-- **Master branch is protected** and requires pull requests for all changes
-- The automated release workflow only creates Git tags - it doesn't modify master directly
-- Version bumps should be done manually through pull requests when needed
-- All package publishing is automated through GitHub Actions once releases are triggered
-
-### Security Requirements
-- Repository requires `NPM_TOKEN` secret for automated publishing
-- `CODECOV_TOKEN` is needed for coverage reporting in pull requests
-- All releases are automatically tagged and documented
+- **Version already exists:** npm never allows publishing a version again. Release a new one.
+- **Wrong release:** prefer `npm deprecate js-websocket-reconnect-client@<version> "<reason>"`. `npm unpublish` only works within 72 hours.

@@ -1,0 +1,11 @@
+{
+	"$schema": "https://jsr.io/schema/config-file.v1.json",
+	"name": "@ratep1/js-websocket-reconnect-client",
+	"version": "0.0.15",
+	"license": "MIT",
+	"exports": "./src/index.ts",
+	"publish": {
+		"include": ["src/**/*.ts", "README.md", "LICENSE", "CHANGELOG.md"],
+		"exclude": ["src/**/__tests__", "src/test-setup.ts", "src/default.ts"]
+	}
+}

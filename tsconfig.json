@@ -3,20 +3,17 @@
 		/* Language and Environment */
 		"target": "ES2020",
 		"lib": ["ES2020", "DOM"],
-		"module": "CommonJS",
-		"moduleResolution": "node",
-		"types": ["vitest/globals"],
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"types": [],
 
-		/* Emit */
-		"declaration": true,
-		"declarationMap": true,
-		"sourceMap": true,
-		"outDir": "./dist",
-		"removeComments": false,
+		/* Emit (bundling and declarations are done by tsdown; tsc is only used for type checking) */
+		"noEmit": true,
 
 		/* Interop Constraints */
 		"isolatedModules": true,
-		"allowSyntheticDefaultImports": true,
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": false,
 		"esModuleInterop": true,
 		"forceConsistentCasingInFileNames": true,
 
@@ -33,5 +30,5 @@
 		"skipLibCheck": true
 	},
 	"include": ["src/**/*"],
-	"exclude": ["node_modules", "dist", "**/*.test.ts", "**/*.spec.ts"]
+	"exclude": ["node_modules", "dist", "src/**/__tests__/**", "src/test-setup.ts"]
 }

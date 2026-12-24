@@ -1,66 +1,101 @@
 {
 	"name": "js-websocket-reconnect-client",
-	"version": "0.0.14",
-	"description": "This is light-weight JavaScript WebSocket library that supports reconnect",
-	"repository": "https://github.com/ratep1/js-websocket-reconnect-client.git",
+	"version": "0.0.15",
+	"description": "Lightweight, dependency-free TypeScript WebSocket client with automatic reconnect, exponential backoff, message buffering and heartbeat",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/ratep1/js-websocket-reconnect-client.git"
+	},
 	"author": "ratep1 <petar.maric18@gmail.com>",
 	"license": "MIT",
-	"packageManager": "yarn@4.10.3",
+	"packageManager": "yarn@4.19.0",
 	"main": "dist/index.cjs",
-	"module": "dist/index.esm.js",
-	"types": "dist/index.d.ts",
+	"module": "dist/index.js",
+	"types": "dist/index.d.cts",
 	"exports": {
 		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.esm.js",
-			"require": "./dist/index.cjs"
-		}
+			"import": {
+				"types": "./dist/index.d.ts",
+				"default": "./dist/index.js"
+			},
+			"require": {
+				"types": "./dist/index.d.cts",
+				"default": "./dist/index.cjs"
+			}
+		},
+		"./package.json": "./package.json"
 	},
 	"files": [
-		"/dist"
+		"dist"
 	],
 	"type": "module",
 	"scripts": {
-		"build": "vite build",
-		"build:watch": "vite build --watch",
-		"dev": "vite",
+		"build": "tsdown && node scripts/build-cjs-types.mjs",
+		"build:watch": "node scripts/build-watch.mjs",
 		"test": "vitest run",
 		"test:watch": "vitest",
+		"test:browser": "vitest run --config vitest.browser.config.ts",
+		"test:runtime": "node test/runtime/run.mjs",
+		"test:mutation": "stryker run",
+		"test:scripts": "node --test \"test/scripts/*.test.mjs\"",
 		"test:coverage": "vitest run --coverage",
 		"test:ui": "vitest --ui",
-		"lint": "biome check src",
-		"lint:fix": "biome check --apply",
-		"format": "biome format --write",
-		"format:check": "biome format",
-		"check": "biome check src",
-		"check:fix": "biome check --apply-unsafe src",
-		"clean": "rimraf dist",
-		"prepublishOnly": "yarn clean && yarn check && yarn test && yarn build",
-		"publish:dry": "yarn prepublishOnly && npm publish --dry-run",
-		"publish:beta": "yarn prepublishOnly && npm publish --tag beta",
-		"publish:next": "yarn prepublishOnly && npm publish --tag next",
-		"release": "yarn prepublishOnly && npm publish",
-		"release:patch": "./scripts/bump-version.sh",
-		"release:manual": "./scripts/publish.sh",
-		"version:check": "echo \"Current version: $(node -p 'require(\"./package.json\").version')\"",
-		"version:patch": "npm version patch",
-		"version:minor": "npm version minor",
-		"version:major": "npm version major",
-		"prepare": "husky"
+		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+		"lint": "biome lint .",
+		"check": "biome check .",
+		"check:fix": "biome check --write .",
+		"format": "biome format --write .",
+		"format:check": "biome format .",
+		"clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+		"prepublishOnly": "yarn clean && yarn check && yarn typecheck && yarn test && yarn build && yarn check:package && yarn size",
+		"publish:dry": "yarn prepublishOnly && npm publish --dry-run --ignore-scripts",
+		"publish:beta": "yarn prepublishOnly && npm publish --tag beta --ignore-scripts",
+		"publish:next": "yarn prepublishOnly && npm publish --tag next --ignore-scripts",
+		"release": "yarn prepublishOnly && npm publish --ignore-scripts",
+		"prepare": "husky",
+		"check:package": "publint --strict && attw --pack . && yarn check:syntax && yarn api:check && yarn test:dist && yarn test:types && yarn test:readme",
+		"size": "size-limit",
+		"test:types": "tsc -p test/types && tsc -p test/browser",
+		"test:dist": "node scripts/smoke-dist.mjs && node scripts/check-treeshake.mjs",
+		"test:readme": "node scripts/check-readme.mjs",
+		"check:syntax": "es-check es2020 dist/index.cjs dist/index.umd.js && es-check es2020 --module dist/index.js",
+		"api:check": "api-extractor run",
+		"api:update": "yarn build && api-extractor run --local",
+		"check:unused": "knip",
+		"check:jsr": "jsr publish --dry-run --allow-dirty",
+		"docs": "yarn dlx -p typedoc@0.28.20 -p typescript@6.0.3 typedoc"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.2.6",
-		"@types/node": "^24.8.1",
-		"@vitest/coverage-v8": "^3.2.4",
-		"@vitest/ui": "^3.2.4",
+		"@arethetypeswrong/cli": "^0.18.6",
+		"@biomejs/biome": "^2.6.12",
+		"@commitlint/cli": "^21.3.0",
+		"@commitlint/config-conventional": "^21.3.0",
+		"@microsoft/api-extractor": "^7.61.2",
+		"@size-limit/preset-small-lib": "^14.3.0",
+		"@stryker-mutator/api": "^10.2.0",
+		"@stryker-mutator/core": "^10.2.0",
+		"@stryker-mutator/vitest-runner": "^10.2.0",
+		"@types/node": "^26.6.12",
+		"@types/ws": "^8.18.2",
+		"@vitest/browser-playwright": "^5.1.2",
+		"@vitest/coverage-v8": "^5.1.2",
+		"@vitest/ui": "^5.1.2",
+		"es-check": "^9.9.2",
+		"fast-check": "^5.0.1",
 		"husky": "^9.1.7",
-		"jsdom": "^27.0.0",
-		"lint-staged": "^16.2.4",
-		"rimraf": "^6.0.1",
-		"typescript": "^5.9.3",
-		"vite": "7.1.11",
-		"vite-plugin-dts": "^4.5.4",
-		"vitest": "^3.2.4"
+		"jsr": "^0.16.1",
+		"knip": "^6.57.0",
+		"lint-staged": "^17.7.1",
+		"pkg-pr-new": "^0.0.96",
+		"playwright": "^1.66.1",
+		"publint": "^0.3.25",
+		"size-limit": "^14.3.0",
+		"tsdown": "^0.23.11",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.5",
+		"vitest": "^5.1.2",
+		"ws": "^8.23.4",
+		"zod": "^4.6.7"
 	},
 	"engines": {
 		"node": ">=20.0.0"
@@ -71,6 +106,47 @@
 		"client",
 		"typescript",
 		"browser",
-		"realtime"
-	]
+		"realtime",
+		"reconnecting-websocket",
+		"backoff",
+		"heartbeat"
+	],
+	"unpkg": "dist/index.umd.js",
+	"jsdelivr": "dist/index.umd.js",
+	"sideEffects": false,
+	"size-limit": [
+		{
+			"name": "ESM",
+			"path": "dist/index.js",
+			"import": "{ WebSocketClient }",
+			"limit": "6.3 kB"
+		},
+		{
+			"name": "ESM with schemaCodec",
+			"path": "dist/index.js",
+			"import": "{ WebSocketClient, schemaCodec }",
+			"limit": "6.5 kB"
+		},
+		{
+			"name": "CJS",
+			"path": "dist/index.cjs",
+			"limit": "6.6 kB"
+		},
+		{
+			"name": "UMD",
+			"path": "dist/index.umd.js",
+			"limit": "6.6 kB"
+		}
+	],
+	"bugs": {
+		"url": "https://github.com/ratep1/js-websocket-reconnect-client/issues"
+	},
+	"homepage": "https://github.com/ratep1/js-websocket-reconnect-client#readme",
+	"devEngines": {
+		"runtime": {
+			"name": "node",
+			"version": ">=22.12.0",
+			"onFail": "warn"
+		}
+	}
 }

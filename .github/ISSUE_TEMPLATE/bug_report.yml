@@ -1,0 +1,27 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happens, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Reproduction
+      description: The smallest code that shows the problem, including the client options.
+      render: typescript
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Package version
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Runtime
+      placeholder: Chrome 150, Node.js 24 with ws 8, Bun 1.5, …
+    validations:
+      required: true

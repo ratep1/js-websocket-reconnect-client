@@ -1,0 +1,4 @@
+* text=auto eol=lf
+.yarn/releases/** binary linguist-vendored
+yarn.lock linguist-generated
+docs/api/*.api.md linguist-generated

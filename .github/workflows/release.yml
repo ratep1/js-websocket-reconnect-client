@@ -1,156 +1,168 @@
 name: Release
 
+# push to main: release-please keeps a release PR open (version bump + changelog). Merging that PR
+# creates the tag and the GitHub release, and the jobs below publish that tag.
+# After a failed publish, run it again by hand on the tag: "Use workflow from" > Tags > vX.Y.Z, dry run off.
+# On a branch only a dry run is allowed. The code that runs is always the commit of the run itself.
+#
+# npm trusted publishing is tied to this file name: do not rename it or move the npm job elsewhere.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      version_type:
-        description: "Version increment type"
-        required: true
-        default: "patch"
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
-          - custom
-      custom_version:
-        description: "Custom version (only if version_type is custom)"
-        required: false
-        type: string
-      tag:
-        description: "NPM tag (latest, beta, alpha)"
-        required: false
-        default: "latest"
-        type: choice
-        options:
-          - latest
-          - beta
-          - alpha
       dry_run:
-        description: "Dry run (test without publishing)"
+        description: "Dry run (build and pack, publish nothing)"
         required: false
-        default: false
+        default: true
         type: boolean
 
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  release:
+  release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
+      issues: write # labels
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      # PRs opened with GITHUB_TOKEN do not trigger CI; set RELEASE_PLEASE_TOKEN (a fine-grained PAT) for that.
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
-          ref: ${{ github.ref }}
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
-      - name: Use Node.js 20.x
-        uses: actions/setup-node@v4
+  # Runs all project code and dependencies without any publishing rights.
+  pack:
+    needs: release-please
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.created == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      dist_tag: ${{ steps.meta.outputs.dist_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 20.x
-          cache: "yarn"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Enable Corepack
-        run: corepack enable
-
-      - name: Install dependencies
-        run: yarn install --immutable
-
-      - name: Run quality checks
-        run: yarn check
-
-      - name: Run tests with coverage
-        run: yarn test:coverage
-
-      - name: Build package
-        run: yarn build
-
-      - name: Determine new version
-        id: version
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: "" # a poisoned cache must not reach a release
+      - name: Check the version and choose the npm dist-tag
+        id: meta
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+          TAG: ${{ needs.release-please.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
-          current_version=$(node -p "require('./package.json').version")
-          echo "Current version: $current_version"
+          version=$(node -p "require('./package.json').version")
+          if [ "$DRY_RUN" != "true" ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::Publishing v$version needs a run on the tag v$version, not '${TAG:-a branch}'"
+            exit 1
+          fi
+          if [ -n "$RELEASE_SHA" ] && [ "$RELEASE_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG is $RELEASE_SHA, not the commit of this run. Run this workflow on the tag."
+            exit 1
+          fi
+          # 1.2.3 -> latest, 1.2.3-beta.1 -> beta, 1.2.3-0 -> next
+          dist_tag=$(node -p "const pre = process.argv[1].split('-')[1]; pre ? (pre.match(/^[a-z]+/i)?.[0] ?? 'next') : 'latest'" "$version")
+          echo "dist_tag=$dist_tag" >> "$GITHUB_OUTPUT"
+      - run: yarn prepublishOnly
+      - run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/*.tgz
+          if-no-files-found: error
 
-          if [ "${{ inputs.version_type }}" = "custom" ]; then
-            new_version="${{ inputs.custom_version }}"
+  npm:
+    needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # trusted publishing and provenance
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      - name: Publish to npm
+        env:
+          DIST_TAG: ${{ needs.pack.outputs.dist_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          # Only used until the npm trusted publisher is set up (npm tries OIDC first). Then delete the secret.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          tarball=$(ls ./*.tgz)
+          id=$(tar -xzOf "$tarball" package/package.json | node -p "const p = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")
+          if [ "$DRY_RUN" = "true" ]; then
+            tar -tzf "$tarball"
+            echo "Dry run: would publish $id with the dist-tag $DIST_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$(npm view "$id" version 2>/dev/null)" ]; then
+            echo "$id is already on npm" | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            # Use npm to calculate new version without modifying package.json
-            new_version=$(npm version ${{ inputs.version_type }} --no-git-tag-version --no-commit-hooks 2>/dev/null | sed 's/v//')
-            git checkout -- package.json  # Revert the change made by npm version
+            npm publish "$tarball" --tag "$DIST_TAG" --provenance --access public
           fi
 
-          echo "New version: $new_version"
-          echo "version=$new_version" >> $GITHUB_OUTPUT
-
-      - name: Update version in package.json
-        run: |
-          git config --local user.email "petar.maric18@gmail.com"
-          git config --local user.name "Petar Maric"
-          npm version ${{ steps.version.outputs.version }} --no-git-tag-version --no-commit-hooks
-          echo "Version updated to ${{ steps.version.outputs.version }}"
-
-      - name: Create git tag
-        if: ${{ !inputs.dry_run }}
-        run: |
-          git tag -a "v${{ steps.version.outputs.version }}" -m "Release v${{ steps.version.outputs.version }}"
-          git push origin "v${{ steps.version.outputs.version }}"
-
-      - name: Dry run publish
-        if: ${{ inputs.dry_run }}
-        run: yarn publish:dry
-
-      - name: Publish to NPM (latest)
-        if: ${{ !inputs.dry_run && inputs.tag == 'latest' }}
-        run: yarn release
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish to NPM (beta/alpha)
-        if: ${{ !inputs.dry_run && inputs.tag != 'latest' }}
-        run: npm publish --tag ${{ inputs.tag }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Create GitHub Release
-        if: ${{ !inputs.dry_run }}
-        uses: softprops/action-gh-release@v2
+  # Enable with the repository variable JSR_PUBLISH=true, after linking the repository on jsr.io.
+  # Deno publishes the source directly, so no dependency runs in a job that can mint tokens.
+  jsr:
+    needs: [pack, npm]
+    if: ${{ !cancelled() && needs.npm.result == 'success' && vars.JSR_PUBLISH == 'true' && inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tag_name: "v${{ steps.version.outputs.version }}"
-          name: "Release v${{ steps.version.outputs.version }}"
-          body: |
-            ## What's Changed
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+      - run: deno publish
 
-            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for detailed changes.
-
-            ## Installation
-
-            ```bash
-            npm install js-websocket-reconnect-client@${{ steps.version.outputs.version }}
-            # or
-            yarn add js-websocket-reconnect-client@${{ steps.version.outputs.version }}
-            ```
-          draft: false
-          prerelease: ${{ inputs.tag != 'latest' }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check for package.json changes
-        id: pkg_changed
-        run: |
-          # If package.json differs from HEAD, mark changed=true
-          if git diff --quiet -- package.json; then
-            echo "changed=false" >> $GITHUB_OUTPUT
-          else
-            echo "changed=true" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Create version bump PR
-        if: ${{ !inputs.dry_run && steps.pkg_changed.outputs.changed == 'true' }}
-        uses: peter-evans/create-pull-request@v5
+  # Enable with the repository variable DOCS_PAGES=true, after choosing "GitHub Actions" in Settings > Pages.
+  docs:
+    needs: [pack, npm]
+    if: ${{ !cancelled() && needs.npm.result == 'success' && vars.DOCS_PAGES == 'true' && inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore(release): bump version to ${{ steps.version.outputs.version }}"
-          branch: "release/v${{ steps.version.outputs.version }}"
-          title: "chore(release): bump version to v${{ steps.version.outputs.version }}"
-          body: "Automated version bump for release v${{ steps.version.outputs.version }}"
-          labels: release
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: ""
+      - run: yarn run docs
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: temp/docs
+
+  deploy-docs:
+    needs: docs
+    if: ${{ !cancelled() && needs.docs.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      pages: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy
