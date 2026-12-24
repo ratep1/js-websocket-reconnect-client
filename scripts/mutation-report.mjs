@@ -2,8 +2,13 @@
 // node scripts/mutation-report.mjs <base commit>
 // Lists only surviving mutants on lines the PR changes, so new code without a real test stands out.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import config from "../stryker.config.mjs";
+
+if (!existsSync(config.jsonReporter.fileName)) {
+	console.log("**Mutation score:** ❌ Stryker did not finish; see the log of the `mutation` job\n");
+	process.exit();
+}
 
 const LIMIT = 20;
 const { files } = JSON.parse(readFileSync(config.jsonReporter.fileName, "utf8"));
@@ -37,14 +42,15 @@ for (const [file, { source, mutants }] of Object.entries(files)) {
 		counts.undetected++;
 		const { line, column } = location.start;
 		// A mutant can start above the change, such as a whole block that got one new statement.
-		let changedLine = line;
-		while (changedLine <= location.end.line && !changed.has(`${file}:${changedLine}`)) changedLine++;
-		if (changedLine > location.end.line) continue;
+		const end = location.end.line;
+		let next = line;
+		while (next <= end && !changed.has(`${file}:${next}`)) next++;
+		if (next > end) continue;
 		const text = lines[line - 1];
-		const original = location.end.line === line ? text.slice(column - 1, location.end.column - 1) : text;
+		const original = end === line ? text.slice(column - 1, location.end.column - 1) : text;
 		survivors.push({
 			file,
-			line: changedLine,
+			line: end === line ? line : `${line}–${end}`,
 			original,
 			replacement: replacement ?? mutatorName,
 			untested: status === "NoCoverage",
