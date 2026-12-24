@@ -65,7 +65,9 @@ const code = (text) => {
 
 const score = (100 * counts.detected) / (counts.detected + counts.undetected);
 const { break: minimum } = config.thresholds;
-const out = [`**Mutation score: ${score.toFixed(1)} %** ${score < minimum ? "❌" : "✔"} (minimum ${minimum} %)`, ""];
+// Rounded down, so a score just below the minimum does not read as the minimum.
+const shown = (Math.floor(score * 10) / 10).toFixed(1);
+const out = [`**Mutation score: ${shown} %** ${score < minimum ? "❌" : "✔"} (minimum ${minimum} %)`, ""];
 if (survivors.length > 0) {
 	out.push(
 		`<details><summary>${survivors.length} possible bugs on the changed lines that no test would notice</summary>`,
