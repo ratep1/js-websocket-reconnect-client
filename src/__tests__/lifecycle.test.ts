@@ -128,6 +128,41 @@ describe("a socket that changes while the queue is written", () => {
 		expect(client.getQueueSize()).toBe(0);
 	});
 
+	it("sends a message from inside a write after the ones already queued", () => {
+		const client = create();
+		client.send("a");
+		client.send("b");
+		client.connect();
+		const socket = MockWebSocket.last;
+		socket.onSend = (data) => {
+			if (data === "a") client.send("c");
+		};
+		socket.simulateOpen();
+		expect(socket.sent).toEqual(["a", "b", "c"]);
+		client.close();
+	});
+
+	it("logs a queued message the socket refuses, and one it could not take before closing", () => {
+		const error = vi.fn();
+		const client = create({ logger: { error } });
+		client.send("a");
+		client.send("b");
+		client.connect();
+		const socket = MockWebSocket.last;
+		const refusal = new Error("no");
+		socket.onSend = (data) => {
+			if (data === "b") socket.readyState = MockWebSocket.CLOSING;
+			throw refusal;
+		};
+		socket.simulateOpen();
+		expect(error.mock.calls).toEqual([
+			["[WebSocketClient] failed to send queued message, message dropped:", refusal],
+			["[WebSocketClient] failed to send queued message:", refusal],
+		]);
+		expect(client.getQueueSize()).toBe(1);
+		client.close();
+	});
+
 	it("continues on the new socket when a write restarts the client", async () => {
 		const client = create();
 		const sends = [client.sendAsync("a"), client.sendAsync("b")];
@@ -400,6 +435,23 @@ describe("implementations that cannot be closed", () => {
 		expect(client.state.kind).toBe("waiting");
 		client.close();
 	});
+
+	it("restart() from the policy reports only the close of the lost socket", () => {
+		const client: WebSocketClient = create({
+			...impl(StuckSocket),
+			errorPolicy: "close",
+			reconnectPolicy: () => {
+				client.restart();
+				return true;
+			},
+		});
+		const reasons: string[] = [];
+		client.on("close", ({ reason }) => reasons.push(reason));
+		open(client).simulateError();
+		expect(client.state.kind).toBe("connecting");
+		expect(reasons).toEqual(["The socket could not be closed"]);
+		client.close();
+	});
 });
 
 describe("shutdown() deadlines", () => {
@@ -487,6 +539,19 @@ describe("a logger that throws", () => {
 		client.send("b");
 		client.close();
 		expect(log.lines).toEqual([["[WebSocketClient] 2 queued message(s) dropped:", "Connection closed by client"]]);
+	});
+
+	it("hears about messages dropped when reconnecting stops, and nothing when there are none", () => {
+		const warn = vi.fn();
+		const client = create({ logger: { warn }, reconnectPolicy: () => false });
+		client.send("a");
+		client.connect().catch(() => {});
+		MockWebSocket.last.simulateFailure();
+		expect(warn.mock.calls).toEqual([
+			["[WebSocketClient] 1 queued message(s) dropped:", "Connection closed (code 1006)"],
+		]);
+		client.close();
+		expect(warn).toHaveBeenCalledTimes(1);
 	});
 
 	it("cannot slip a message into the queue while the client closes", () => {

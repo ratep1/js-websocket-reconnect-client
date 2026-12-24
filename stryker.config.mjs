@@ -2,8 +2,9 @@
 // test notices. CI runs it on PRs that change the source or its tests and adds the score to the PR comment.
 import { declareValuePlugin, PluginKind } from "@stryker-mutator/api/plugin";
 
-// `logger.warn?.(…)` calls: the wording of a log line is not behaviour worth a test.
-const isLogCall = ({ node }) => {
+// `logger.warn(…)`, as a call or a whole statement: a log line is not behaviour worth a test.
+const isLogCall = ({ node: { expression, ...rest } }) => {
+	const node = rest.type === "ExpressionStatement" ? expression : rest;
 	const callee = /^(Optional)?CallExpression$/.test(node.type) ? node.callee : undefined;
 	const target = callee?.object; // `logger` or `this.options.logger`
 	return (target?.property ?? target)?.name === "logger";
