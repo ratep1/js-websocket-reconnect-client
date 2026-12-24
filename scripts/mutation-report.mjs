@@ -36,12 +36,15 @@ for (const [file, { source, mutants }] of Object.entries(files)) {
 		if (status !== "Survived" && status !== "NoCoverage") continue;
 		counts.undetected++;
 		const { line, column } = location.start;
-		if (!changed.has(`${file}:${line}`)) continue;
+		// A mutant can start above the change, such as a whole block that got one new statement.
+		let changedLine = line;
+		while (changedLine <= location.end.line && !changed.has(`${file}:${changedLine}`)) changedLine++;
+		if (changedLine > location.end.line) continue;
 		const text = lines[line - 1];
 		const original = location.end.line === line ? text.slice(column - 1, location.end.column - 1) : text;
 		survivors.push({
 			file,
-			line,
+			line: changedLine,
 			original,
 			replacement: replacement ?? mutatorName,
 			untested: status === "NoCoverage",
