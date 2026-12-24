@@ -84,7 +84,7 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 	/** WebSocket implementation instead of the global `WebSocket` (e.g. `ws` on Node.js < 22). */
 	WebSocketImpl?: WebSocketConstructor;
 	/** `binaryType` applied to every new socket. Other values than the standard ones need a `WebSocketImpl` that supports them. */
-	binaryType?: BinaryType;
+	binaryType?: BinaryType | (string & Record<never, never>); // still suggests the standard values
 	/** Time source and timers. Default: the global timers. */
 	clock?: Clock;
 	/** Receives warnings, errors and (with `debug`) lifecycle logs. Default: `console`. */
@@ -111,7 +111,7 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
 	pingMessage: string | (() => string);
 	errorPolicy: "notify" | "close";
 	WebSocketImpl: WebSocketConstructor | undefined;
-	binaryType: BinaryType | undefined;
+	binaryType: string | undefined;
 	clock: Clock;
 	/** Wraps the given logger, so an exception from it is ignored. */
 	logger: Required<Logger>;

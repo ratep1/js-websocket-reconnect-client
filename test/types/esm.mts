@@ -83,3 +83,9 @@ void options;
 // @ts-expect-error unknown option
 const typo: WebSocketClientOptions = { maxQueSize: 1 };
 void typo;
+
+// Values beyond the DOM type, for implementations that support them (`ws`).
+({ binaryType: "nodebuffer" }) satisfies WebSocketClientOptions;
+({ binaryType: "blob" }) satisfies WebSocketClientOptions;
+// @ts-expect-error not a string
+({ binaryType: 1 }) satisfies WebSocketClientOptions;

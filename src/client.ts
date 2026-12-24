@@ -481,7 +481,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				this.protocols !== undefined ? new Impl(this.url, this.protocols) : new Impl(this.url)
 			) as WebSocket;
 			connection = new Connection(socket, this.connectionEvents);
-			if (binaryType) socket.binaryType = binaryType;
+			if (binaryType) socket.binaryType = binaryType as BinaryType;
 			connection.attach();
 		} catch (error) {
 			// Invalid URL, protocols or `binaryType` will not fix themselves — no retry.

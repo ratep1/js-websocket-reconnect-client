@@ -164,7 +164,7 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
     // (undocumented)
     backoffMax: number;
     // (undocumented)
-    binaryType: BinaryType | undefined;
+    binaryType: string | undefined;
     // (undocumented)
     clock: Clock;
     // (undocumented)
@@ -342,7 +342,7 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
     backoffBase?: number;
     backoffJitter?: number;
     backoffMax?: number;
-    binaryType?: BinaryType;
+    binaryType?: BinaryType | (string & Record<never, never>);
     clock?: Clock;
     codec?: Codec<In, Out>;
     debug?: boolean;
