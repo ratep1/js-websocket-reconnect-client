@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0](https://github.com/ratep1/js-websocket-reconnect-client/compare/v0.0.15...v0.1.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* the constructor, exponentialBackoff() and constantBackoff() throw INVALID_OPTIONS for values of the wrong type or range, which used to be accepted silently.
+* drop never-released deprecated APIs, document 0.0.15 removals
+* strings are sent as-is (no JSON quoting), connect() returns a Promise, rejections are WebSocketClientError, CJS typings use `export =`. ESM has named exports; CJS/UMD still export the class.
+
+### Features
+
+* rewrite client as an explicit state machine with pluggable strategies ([3779c56](https://github.com/ratep1/js-websocket-reconnect-client/commit/3779c565c0173cc3727967545218beaa091ae385))
+* validate options, check incoming messages with Standard Schema ([69f8ac0](https://github.com/ratep1/js-websocket-reconnect-client/commit/69f8ac0363e5a25ae81ddfd44ef92cd12cdd0d58))
+
+
+### Bug Fixes
+
+* accept null and empty protocols and null options again ([14b3d0a](https://github.com/ratep1/js-websocket-reconnect-client/commit/14b3d0aa46883950d4b74910d4379adde7d32f5e))
+* address review findings in sending, backoff, disposal and events ([807d65e](https://github.com/ratep1/js-websocket-reconnect-client/commit/807d65e88774b479b2871c5efb81ef65c478a8ab))
+* allow a binaryType that only the given implementation supports ([a750ee9](https://github.com/ratep1/js-websocket-reconnect-client/commit/a750ee9abf19500f529198e9ba211cf2edab5e71))
+* apply the timer limit with any clock, treat Infinity as no timeout ([fb20167](https://github.com/ratep1/js-websocket-reconnect-client/commit/fb201678da5f6d7677cb155644cb1f57f8d89883))
+* ci release workflow ([3255aa5](https://github.com/ratep1/js-websocket-reconnect-client/commit/3255aa59c73f76cd86b5116c816be5df2d742de7))
+* deliver events to every listener in the order they happened ([5480786](https://github.com/ratep1/js-websocket-reconnect-client/commit/5480786090eb2b9b0aefe55ada21d507384db414))
+* do not report reconnectfailed after a listener reconnected ([b48f9ae](https://github.com/ratep1/js-websocket-reconnect-client/commit/b48f9ae75ae24dc1290e9c406b5437acbfd8a2ba))
+* drop payloads an open socket refuses, copy buffered binary data ([2f3b638](https://github.com/ratep1/js-websocket-reconnect-client/commit/2f3b6382d01da4e37cb5ea709cda9f8daa35b82f))
+* encode on send, standalone heartbeat timeout, document new reconnect timing ([3bf7dc0](https://github.com/ratep1/js-websocket-reconnect-client/commit/3bf7dc080ab7d578527e85a39203750bae0fa09d))
+* keep decisions made by callbacks, codecs, loggers and sockets ([6a96fa0](https://github.com/ratep1/js-websocket-reconnect-client/commit/6a96fa0d2d3087b4a5c5e3f0d216c691a50b61d6))
+* keep decisions made by callbacks, codecs, loggers and sockets during an operation ([777b2eb](https://github.com/ratep1/js-websocket-reconnect-client/commit/777b2ebc7d8e1e592b0989d7c33292faab283ba5))
+* keep waiting when a timeout is longer than timers support ([582ef5a](https://github.com/ratep1/js-websocket-reconnect-client/commit/582ef5ac1c6b0df0a9b8380dfc3c7d50f00d0d0c))
+* keep WebSocketClientError.cause on ES2020 engines ([125e8d4](https://github.com/ratep1/js-websocket-reconnect-client/commit/125e8d45d62d6e7a8b14c308ddb4bfe032ca30f5))
+* let a logger call the client during any operation ([b917c3d](https://github.com/ratep1/js-websocket-reconnect-client/commit/b917c3df359c9047d9825f09c230668bf4be155d))
+* log a heartbeat timeout without guessing what follows ([e8c565c](https://github.com/ratep1/js-websocket-reconnect-client/commit/e8c565cfdabfa7e02bb74732b7ed8ca36faffb93))
+* reject detached buffers with SERIALIZE instead of throwing ([0f61ac7](https://github.com/ratep1/js-websocket-reconnect-client/commit/0f61ac7590c17986a7ab0b0a8c5137fa725d85db))
+* report binary types beyond the standard ones ([fed221c](https://github.com/ratep1/js-websocket-reconnect-client/commit/fed221c64e9f4a625bd563b0e4d7aae1cd8f8299))
+* report close when a closing socket is replaced; align release and Node docs ([8b729db](https://github.com/ratep1/js-websocket-reconnect-client/commit/8b729dbcdb83ced9a9171e8a0f0ee285ae2a1894))
+* resolve shutdown() before close listeners run; fix release and close docs ([f952c71](https://github.com/ratep1/js-websocket-reconnect-client/commit/f952c714635caf8275b4988ab9ae96f0eabf104e))
+* send a Blob without a type tag as binary (React Native) ([f052ef3](https://github.com/ratep1/js-websocket-reconnect-client/commit/f052ef35f1c20bf9e06a8d1e5b3301ee326d3237))
+* survive throwing user callbacks, separate on()/once() unsubscribes ([c1ce43e](https://github.com/ratep1/js-websocket-reconnect-client/commit/c1ce43ed722ca6c7a0c4d2f16ca8687ebbd85879))
+
+
+### Code Refactoring
+
+* drop never-released deprecated APIs, document 0.0.15 removals ([1332f0d](https://github.com/ratep1/js-websocket-reconnect-client/commit/1332f0d457ca6138fe0ef02d114a917da10edc93))
+
 ## 0.1.0 in detail
 
 ### ⚠️ Breaking changes
