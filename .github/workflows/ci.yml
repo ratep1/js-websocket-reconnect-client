@@ -167,8 +167,9 @@ jobs:
           name: report-size
           path: size-report.md
 
+  # A push tests every mutant and saves the results. A PR starts from the results of its base branch and
+  # tests only the mutants its changes affect; the score still covers the whole project.
   mutation:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -176,21 +177,49 @@ jobs:
         with:
           fetch-depth: 2 # the merge commit and its parents
           persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: Mutation tests (fails below the threshold in stryker.config.mjs)
-        run: yarn test:mutation
-      - name: Summarise
-        if: ${{ !cancelled() }}
+      - name: Skip PRs that cannot change the result
+        id: scope
         # The checkout is the PR merged into its base, and HEAD^1 is that base.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            src package.json yarn.lock tsconfig.json vitest.config.ts stryker.config.mjs scripts/mutation-report.mjs
+          then
+            printf '**Mutation score:** not measured, no changes to the source or its tests\n\n' | tee mutation-report.md
+          else
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ./.github/actions/setup
+        if: steps.scope.outputs.run == 'true'
+      - name: Results of the base branch
+        id: baseline
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental.json
+          # Stryker notices changes to the source and the tests, but not to these files.
+          key: mutation-${{ hashFiles('yarn.lock', 'tsconfig.json', 'vitest.config.ts', 'stryker.config.mjs', 'src/test-setup.ts', 'src/__tests__/helpers/**') }}-${{ github.sha }}
+          restore-keys: mutation-${{ hashFiles('yarn.lock', 'tsconfig.json', 'vitest.config.ts', 'stryker.config.mjs', 'src/test-setup.ts', 'src/__tests__/helpers/**') }}-
+          lookup-only: ${{ github.event_name == 'push' }}
+      - name: Mutation tests (fails below the threshold in stryker.config.mjs)
+        if: steps.scope.outputs.run == 'true'
+        run: yarn test:mutation --incremental ${{ github.event_name == 'push' && '--force' || '' }}
+      - name: Save the results for PRs
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental.json
+          key: ${{ steps.baseline.outputs.cache-primary-key }}
+      - name: Summarise
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && github.event_name == 'pull_request' }}
         shell: bash # with pipefail
         run: node scripts/mutation-report.mjs HEAD^1 | tee mutation-report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         with:
           name: report-mutation
           path: mutation-report.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
         with:
           name: mutation-report
           path: reports/mutation.html

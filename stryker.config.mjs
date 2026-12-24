@@ -1,5 +1,5 @@
 // Mutation testing (`yarn test:mutation`): changes the source in small ways and reports changes no
-// test notices. CI runs it on every PR and adds the score to the PR comment.
+// test notices. CI runs it on PRs that change the source or its tests and adds the score to the PR comment.
 import { declareValuePlugin, PluginKind } from "@stryker-mutator/api/plugin";
 
 // `logger.warn?.(…)` calls: the wording of a log line is not behaviour worth a test.
