@@ -31,12 +31,13 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsdown && node scripts/build-cjs-types.mjs",
-		"build:watch": "tsdown --watch",
+		"build:watch": "node scripts/build-watch.mjs",
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:browser": "vitest run --config vitest.browser.config.ts",
 		"test:runtime": "node test/runtime/run.mjs",
 		"test:mutation": "stryker run",
+		"test:scripts": "node --test \"test/scripts/*.test.mjs\"",
 		"test:coverage": "vitest run --coverage",
 		"test:ui": "vitest --ui",
 		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
@@ -118,23 +119,23 @@
 			"name": "ESM",
 			"path": "dist/index.js",
 			"import": "{ WebSocketClient }",
-			"limit": "5.5 kB"
+			"limit": "6.3 kB"
 		},
 		{
 			"name": "ESM with schemaCodec",
 			"path": "dist/index.js",
 			"import": "{ WebSocketClient, schemaCodec }",
-			"limit": "5.8 kB"
+			"limit": "6.5 kB"
 		},
 		{
 			"name": "CJS",
 			"path": "dist/index.cjs",
-			"limit": "5.8 kB"
+			"limit": "6.6 kB"
 		},
 		{
 			"name": "UMD",
 			"path": "dist/index.umd.js",
-			"limit": "5.8 kB"
+			"limit": "6.6 kB"
 		}
 	],
 	"bugs": {

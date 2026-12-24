@@ -49,7 +49,7 @@ export interface Clock {
     clearInterval(handle: TimerHandle): void;
     // (undocumented)
     clearTimeout(handle: TimerHandle): void;
-    // (undocumented)
+    monotonic?(): number;
     now(): number;
     // (undocumented)
     setInterval(callback: () => void, ms: number): TimerHandle;
@@ -177,8 +177,7 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
     heartbeatInterval: number;
     // (undocumented)
     heartbeatTimeout: number;
-    // (undocumented)
-    logger: Logger;
+    logger: Required<Logger>;
     // (undocumented)
     maxQueueSize: number;
     // (undocumented)
