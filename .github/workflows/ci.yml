@@ -167,11 +167,71 @@ jobs:
           name: report-size
           path: size-report.md
 
+  # A push tests every mutant and saves the results. A PR starts from the results of its base branch and
+  # tests again only mutants whose own code or tests changed. Its score covers the whole project, but is
+  # an estimate: a change in one file can affect mutants in another. The push after the merge is exact.
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and its parents
+          persist-credentials: false
+      - name: Skip PRs that cannot change the result
+        id: scope
+        # The checkout is the PR merged into its base, and HEAD^1 is that base.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            src package.json yarn.lock tsconfig.json vitest.config.ts stryker.config.mjs scripts/mutation-report.mjs \
+            .github/workflows/ci.yml .github/actions/setup
+          then
+            printf '**Mutation score:** not measured, no changes to the source or its tests\n\n' | tee mutation-report.md
+          else
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ./.github/actions/setup
+        if: steps.scope.outputs.run == 'true'
+      - name: Results of the base branch
+        id: baseline
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental.json
+          # Changes to these files can affect every mutant, and Stryker does not notice them.
+          key: mutation-${{ hashFiles('yarn.lock', 'tsconfig.json', 'vitest.config.ts', 'stryker.config.mjs', 'src/index.ts', 'src/default.ts', 'src/test-setup.ts', 'src/__tests__/helpers/**') }}-${{ github.sha }}
+          restore-keys: mutation-${{ hashFiles('yarn.lock', 'tsconfig.json', 'vitest.config.ts', 'stryker.config.mjs', 'src/index.ts', 'src/default.ts', 'src/test-setup.ts', 'src/__tests__/helpers/**') }}-
+          lookup-only: ${{ github.event_name == 'push' }}
+      - name: Mutation tests (fails below the threshold in stryker.config.mjs)
+        if: steps.scope.outputs.run == 'true'
+        run: yarn test:mutation --incremental ${{ github.event_name == 'push' && '--force' || '' }}
+      - name: Save the results for PRs
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental.json
+          key: ${{ steps.baseline.outputs.cache-primary-key }}
+      - name: Summarise
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && github.event_name == 'pull_request' }}
+        shell: bash # with pipefail
+        run: node scripts/mutation-report.mjs HEAD^1 | tee mutation-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        with:
+          name: report-mutation
+          path: mutation-report.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
+        with:
+          name: mutation-report
+          path: reports/mutation.html
+
   # The only job that may write to the PR. It runs no code from the PR, and is skipped for forks and
   # Dependabot, whose token is read-only.
   comment:
-    needs: [test, size-report]
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    needs: [test, size-report, mutation]
+    # Also after a failed mutation job: the comment then says why.
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.size-report.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -180,7 +240,9 @@ jobs:
         with:
           pattern: report-*
           merge-multiple: true
-      - run: cat size-report.md code-coverage-results.md > comment.md
+      - run: |
+          [ -s mutation-report.md ] || printf '**Mutation score:** ❌ no report; see the mutation job\n\n' > mutation-report.md
+          cat size-report.md mutation-report.md code-coverage-results.md > comment.md
       - uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           path: comment.md

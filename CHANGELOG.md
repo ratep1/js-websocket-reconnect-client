@@ -59,7 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WebSocketBinaryData` is now `BufferSource | Blob`, and `SharedArrayBuffer`-backed or detached (transferred) buffers are rejected with `SERIALIZE` instead of throwing. `SharedArrayBuffer`-backed data was never valid for `WebSocket.send()`, and TypeScript 7's DOM types reject it.
 
 ### Tooling
-- 270 tests with a deterministic mock WebSocket and a real `ws` server, including property-based tests (random sequences of calls and events) and a chaos test (randomly dropped connections). The built package is also tested in Chromium, Firefox and WebKit, and on Node.js, Bun and Deno. Mutation testing runs weekly.
+- 273 tests with a deterministic mock WebSocket and a real `ws` server, including property-based tests (random sequences of calls and events) and a chaos test (randomly dropped connections). The built package is also tested in Chromium, Firefox and WebKit, and on Node.js, Bun and Deno. Mutation testing runs on every PR that changes the source or its tests.
 - The built package is checked before every release: publint, are-the-types-wrong, ES2020 syntax, bundle size, typings for ESM and CommonJS consumers, README examples, and a report of the public API (`docs/api`) that makes API changes visible in review.
 - Releases use release-please: version, changelog, tag and GitHub release come from Conventional Commits, and npm publishing runs in a separate job with provenance and trusted publishing. This replaces the manual version bump and its scripts.
 - The source can be published to JSR as `@ratep1/js-websocket-reconnect-client`, and API docs are generated with TypeDoc.

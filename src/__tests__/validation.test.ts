@@ -75,6 +75,10 @@ describe("option validation", () => {
 		);
 	});
 
+	it.each(["notify", "close"])("accepts errorPolicy %s", (errorPolicy) => {
+		expect(create({ errorPolicy }).options.errorPolicy).toBe(errorPolicy);
+	});
+
 	it("accepts null for no options", () => {
 		expect(new WebSocketClient("ws://x", undefined, null as never).options.maxQueueSize).toBe(100);
 	});
@@ -289,6 +293,24 @@ describe("messageerror", () => {
 			error: expect.objectContaining({ code: "DECODE", message: "Failed to decode message: no", cause }),
 			event: expect.objectContaining({ data: "raw" }),
 		});
+	});
+
+	it("reports DECODE whatever kind of error the codec threw", () => {
+		const other = new WebSocketClientError("TIMEOUT", "from the codec");
+		const client = create({
+			codec: {
+				encode: String,
+				decode: () => {
+					throw other;
+				},
+			},
+		});
+		const listener = vi.fn();
+		client.on("messageerror", listener);
+		client.connect().catch(() => {});
+		MockWebSocket.last.simulateOpen();
+		MockWebSocket.last.simulateMessage("raw");
+		expect(listener.mock.calls[0]?.[0].error).toMatchObject({ code: "DECODE", cause: other });
 	});
 
 	it("logs when nobody listens", () => {

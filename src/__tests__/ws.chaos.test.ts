@@ -22,7 +22,9 @@ function seeded(seed: number) {
 
 const seed = Number(process.env.CHAOS_SEED ?? Date.now() % 1_000_000);
 
-it(`recovers from a chaotic server (CHAOS_SEED=${seed})`, async () => {
+// The seed is not part of the name: Stryker would take it for a new test in every run.
+it("recovers from a chaotic server", async ({ onTestFailed }) => {
+	onTestFailed(() => console.error(`Repeat with CHAOS_SEED=${seed}`));
 	const random = seeded(seed);
 	let mode: "chaos" | "down" | "healthy" = "chaos";
 	const isDown = () => mode === "down";
