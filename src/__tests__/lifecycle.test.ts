@@ -784,6 +784,32 @@ describe("binary data from another realm", () => {
 		client.close();
 	});
 
+	it("a Blob class without a tag, as in React Native, is sent as it is", () => {
+		vi.stubGlobal("Blob", class {});
+		try {
+			const client = create();
+			const blob = new Blob();
+			expect(String(blob)).toBe("[object Object]");
+			client.send(blob);
+			expect(open(client).sent[0]).toBe(blob);
+			client.close();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("works in a runtime without Blob", () => {
+		vi.stubGlobal("Blob", undefined);
+		try {
+			const client = create();
+			client.send({ a: 1 });
+			expect(open(client).sent).toEqual(['{"a":1}']);
+			client.close();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("SharedArrayBuffer is refused", () => {
 		const client = create();
 		expect(client.send(foreign("new SharedArrayBuffer(2)"))).toBe(false);

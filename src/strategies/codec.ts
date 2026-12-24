@@ -36,7 +36,9 @@ export function isWirePayload(data: unknown): data is OutgoingPayload {
 	return (
 		typeof data === "string" ||
 		(ArrayBuffer.isView(data) && !isShared(data)) ||
-		["ArrayBuffer", "Blob", "File"].includes(tagOf(data))
+		["ArrayBuffer", "Blob", "File"].includes(tagOf(data)) ||
+		// Not every runtime tags its own class, for example React Native.
+		(typeof Blob !== "undefined" && data instanceof Blob)
 	);
 }
 
