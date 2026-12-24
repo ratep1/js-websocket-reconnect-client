@@ -70,12 +70,12 @@ describe("client under random sequences of events", () => {
 						}
 					}
 					const reactions: Array<{ on: string; call: Call }> = [];
-					const react = (type: string, allowed: (name: Call) => boolean = () => true) => {
-						const index = reactions.findIndex((reaction) => reaction.on === type && allowed(reaction.call));
+					const react = (type: string) => {
+						const index = reactions.findIndex((reaction) => reaction.on === type);
 						if (index >= 0) call((reactions.splice(index, 1)[0] as { call: Call }).call);
 					};
 					const backoff = exponentialBackoff({ base: 10, max: 80, jitter: 0, maxAttempts: config.maxAttempts });
-					const client = new WebSocketClient<unknown, string>("ws://property.test", undefined, {
+					const client = new WebSocketClient<unknown, { id: number }>("ws://property.test", undefined, {
 						WebSocketImpl: LoggedSocket,
 						logger: silent,
 						backoff: {
@@ -90,9 +90,10 @@ describe("client under random sequences of events", () => {
 						},
 						codec: {
 							encode(data) {
-								// Not a nested send: it would rightly go out before the message being encoded.
-								react("encode", (name) => !name.startsWith("send"));
-								return data;
+								react("encode");
+								// Messages go out in the order their encoding finished: one sent from here is first.
+								data.id = nextId++;
+								return String(data.id);
 							},
 							decode: (data) => data,
 						},
@@ -113,10 +114,10 @@ describe("client under random sequences of events", () => {
 					const call = (name: Call) => {
 						if (name === "connect") track(client.connect());
 						else if (name === "shutdown") track(client.shutdown(100));
-						else if (name === "sendAsync") track(client.sendAsync(String(nextId++), { timeout: 50 }));
+						else if (name === "sendAsync") track(client.sendAsync({ id: 0 }, { timeout: 50 }));
 						else if (name === "send") {
-							const id = nextId++;
-							if (client.send(String(id))) accepted.push(id);
+							const message = { id: 0 };
+							if (client.send(message)) accepted.push(message.id);
 						} else client[name]();
 					};
 

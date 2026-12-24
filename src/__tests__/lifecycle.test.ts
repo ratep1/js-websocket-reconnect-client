@@ -313,6 +313,16 @@ describe("a message whose encoding changes the client", () => {
 		});
 	});
 
+	it("is dropped when its encoding filled the queue", async () => {
+		const client = create({ maxQueueSize: 1 });
+		const nested = { toJSON: () => String(client.send("first")) };
+		expect(client.send(nested)).toBe(false);
+		expect(client.getQueueSize()).toBe(1);
+		client.close();
+		const other = create({ maxQueueSize: 1 });
+		expect(await outcome(other.sendAsync({ toJSON: () => String(other.send("first")) }))).toBe("QUEUE_FULL");
+	});
+
 	it("is not encoded when there is no room for it", async () => {
 		const encode = vi.fn(String);
 		const client = create({ maxQueueSize: 1, codec: { encode, decode: (raw) => raw } });
