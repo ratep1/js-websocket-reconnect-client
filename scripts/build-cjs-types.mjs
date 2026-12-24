@@ -18,7 +18,9 @@ const fail = (message) => {
 	throw new Error(`${message} — update scripts/build-cjs-types.mjs`);
 };
 
-if (!/^export = WebSocketClient;\s*$/m.test(cjs)) fail("dist/index.d.cts has no `export = WebSocketClient`");
+if (cjs.match(/^export = /gm)?.length !== 1 || !/^export = WebSocketClient;\s*$/m.test(cjs)) {
+	fail("dist/index.d.cts does not have exactly one export, `export = WebSocketClient`");
+}
 if (cjs.includes("declare namespace WebSocketClient")) fail("dist/index.d.cts already has the namespace");
 
 // src/default.ts adds `schemaCodec` to the class at runtime, which tsdown cannot see: copy its

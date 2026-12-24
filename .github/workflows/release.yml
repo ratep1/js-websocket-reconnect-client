@@ -119,6 +119,7 @@ jobs:
           fi
 
   # Enable with the repository variable JSR_PUBLISH=true, after linking the repository on jsr.io.
+  # Deno publishes the source directly, so no dependency runs in a job that can mint tokens.
   jsr:
     needs: [pack, npm]
     if: ${{ !cancelled() && needs.npm.result == 'success' && vars.JSR_PUBLISH == 'true' && inputs.dry_run != true }}
@@ -130,10 +131,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          cache: ""
-      - run: yarn jsr publish
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+      - run: deno publish
 
   # Enable with the repository variable DOCS_PAGES=true, after choosing "GitHub Actions" in Settings > Pages.
   docs:
