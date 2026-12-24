@@ -554,6 +554,47 @@ describe("a logger that throws", () => {
 		expect(warn).toHaveBeenCalledTimes(1);
 	});
 
+	it("can close the client on a heartbeat timeout", async () => {
+		const client: WebSocketClient = create({ heartbeatTimeout: 50, logger: { warn: () => client.close() } });
+		const codes = closes(client);
+		open(client);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(client.state).toEqual(closedByClient);
+		expect(codes).toEqual([1006]);
+		expect(MockWebSocket.instances).toHaveLength(1);
+	});
+
+	it("can connect again when the client gives up", async () => {
+		let opened: Promise<void> | undefined;
+		const client: WebSocketClient = create({
+			backoff: { delay: () => null },
+			logger: {
+				warn: () => {
+					opened = client.connect();
+				},
+			},
+		});
+		const failed = vi.fn();
+		client.on("reconnectfailed", failed);
+		open(client).simulateClose();
+		expect(client.state.kind).toBe("connecting");
+		expect(failed).not.toHaveBeenCalled();
+		MockWebSocket.last.simulateOpen();
+		await opened;
+		client.close();
+	});
+
+	it("can close the client when sendAsync() fails", async () => {
+		const client: WebSocketClient = create({ logger: { error: () => client.close() } });
+		const socket = open(client);
+		socket.onSend = () => {
+			socket.readyState = MockWebSocket.CLOSING;
+			throw new Error("gone");
+		};
+		expect(await outcome(client.sendAsync("a"))).toBe("CLOSED_BY_CLIENT");
+		expect(client.getQueueSize()).toBe(0);
+	});
+
 	it("cannot slip a message into the queue while the client closes", () => {
 		const client: WebSocketClient = create({
 			logger: { warn: vi.fn().mockImplementationOnce(() => client.send("from the logger")) },

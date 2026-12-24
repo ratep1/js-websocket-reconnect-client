@@ -5,7 +5,6 @@ import WebSocketClient, { constantBackoff, exponentialBackoff } from "../index.t
 import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 const RUNS = 3000;
-const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -26,7 +25,17 @@ const step = fc.oneof(
 		weight: 2,
 		arbitrary: fc.record({
 			type: fc.constant("react" as const),
-			on: fc.constantFrom("open", "close", "statechange", "reconnecting", "policy", "backoff", "encode", "write"),
+			on: fc.constantFrom(
+				"open",
+				"close",
+				"statechange",
+				"reconnecting",
+				"policy",
+				"backoff",
+				"encode",
+				"write",
+				"log",
+			),
 			call: clientCall,
 		}),
 	},
@@ -74,10 +83,12 @@ describe("client under random sequences of events", () => {
 						const index = reactions.findIndex((reaction) => reaction.on === type);
 						if (index >= 0) call((reactions.splice(index, 1)[0] as { call: Call }).call);
 					};
+					const log = () => react("log");
 					const backoff = exponentialBackoff({ base: 10, max: 80, jitter: 0, maxAttempts: config.maxAttempts });
 					const client = new WebSocketClient<unknown, { id: number }>("ws://property.test", undefined, {
 						WebSocketImpl: LoggedSocket,
-						logger: silent,
+						logger: { debug: log, warn: log, error: log },
+						debug: true,
 						backoff: {
 							delay(attempt) {
 								react("backoff");

@@ -106,10 +106,16 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (protocols) this.protocols = protocols;
 		this.options = resolveOptions(options ?? {});
 
-		const { clock, logger, maxQueueSize, heartbeatInterval, heartbeatTimeout, pingMessage } = this.options;
+		const { clock, logger, debug, maxQueueSize, heartbeatInterval, heartbeatTimeout, pingMessage } = this.options;
 		this.emitter = new TypedEmitter((error, type) =>
 			logger.error(`[WebSocketClient] "${String(type)}" listener threw:`, error),
 		);
+		// As the first listener, so the log has the order of the events.
+		if (debug) {
+			this.on("statechange", ({ prev, next }) =>
+				logger.debug(`[WebSocketClient ${this.url}] ${prev.kind} → ${next.kind}`),
+			);
+		}
 		this.queue = new OutgoingQueue(maxQueueSize, clock);
 		this.heartbeat = new Heartbeat(
 			{
@@ -362,6 +368,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				}
 				// The socket is going away: buffer it for the next connection.
 				this.options.logger.error("[WebSocketClient] sendAsync() failed, buffering:", error);
+				const last = refused(); // the logger may call the client too
+				if (last) return Promise.reject(last);
 			}
 		}
 		let buffered: OutgoingPayload;
@@ -454,7 +462,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		// Entry action, before listeners run: a listener that leaves `open` stops it again.
 		if (next.kind === "open" && prev.kind !== "open") this.heartbeat.start();
 
-		this.debug(`${prev.kind} → ${next.kind}`);
 		this.emitter.emit("statechange", { prev: toPublicState(prev), next: toPublicState(next) });
 	}
 
@@ -574,9 +581,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		} else if (!allowed) {
 			this.stop("policy", new WebSocketClientError("RECONNECT_REJECTED", `Connection closed (code ${event.code})`));
 		} else if (delay === null) {
-			logger.warn(`[WebSocketClient] giving up after ${attempt} reconnect attempts`);
 			const error = new WebSocketClientError("RECONNECT_EXHAUSTED", "Reconnect attempts exhausted");
 			this.stop("exhausted", error);
+			logger.warn(`[WebSocketClient] giving up after ${attempt} reconnect attempts`);
 			announce = () => {
 				// A listener may already have called connect(): then the client has not given up.
 				if (this.current.kind === "closed" && this.current.error === error) {
@@ -693,10 +700,11 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	private handleHeartbeatTimeout(): void {
 		const state = this.current;
 		if (state.kind !== "open") return;
-		this.options.logger.warn("[WebSocketClient] heartbeat timeout — reconnecting");
 		// Its own close event may take minutes; from here on this is an ordinary lost connection.
 		state.connection.dispose();
 		this.handleDisconnect(syntheticCloseEvent(1006, "Heartbeat timeout"), this.attemptAfterOpen(state));
+		// Last, so a logger that calls the client is not overruled.
+		this.options.logger.warn("[WebSocketClient] connection replaced after a heartbeat timeout");
 	}
 
 	/** A connection that stayed open long enough starts the backoff over; a quick drop continues it. */
@@ -805,9 +813,5 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			if (error) waiter.reject(error);
 			else waiter.resolve();
 		}
-	}
-
-	private debug(message: string): void {
-		if (this.options.debug) this.options.logger.debug(`[WebSocketClient ${this.url}] ${message}`);
 	}
 }
