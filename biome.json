@@ -35,6 +35,16 @@
 			"quoteStyle": "double"
 		}
 	},
+	"overrides": [
+		{
+			"includes": ["jsr.json"],
+			"json": {
+				"formatter": {
+					"expand": "always"
+				}
+			}
+		}
+	],
 	"assist": {
 		"enabled": true,
 		"actions": {
