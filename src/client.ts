@@ -704,7 +704,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		state.connection.dispose();
 		this.handleDisconnect(syntheticCloseEvent(1006, "Heartbeat timeout"), this.attemptAfterOpen(state));
 		// Last, so a logger that calls the client is not overruled.
-		this.options.logger.warn("[WebSocketClient] connection replaced after a heartbeat timeout");
+		const { logger, heartbeatTimeout } = this.options;
+		logger.warn(`[WebSocketClient] heartbeat timeout: nothing received for ${heartbeatTimeout} ms`);
 	}
 
 	/** A connection that stayed open long enough starts the backoff over; a quick drop continues it. */

@@ -564,6 +564,13 @@ describe("a logger that throws", () => {
 		expect(MockWebSocket.instances).toHaveLength(1);
 	});
 
+	it("hears about a heartbeat timeout, whatever happens next", async () => {
+		const warn = vi.fn();
+		open(create({ heartbeatTimeout: 50, shouldReconnect: false, logger: { warn } }));
+		await vi.advanceTimersByTimeAsync(50);
+		expect(warn.mock.calls).toEqual([["[WebSocketClient] heartbeat timeout: nothing received for 50 ms"]]);
+	});
+
 	it("can connect again when the client gives up", async () => {
 		let opened: Promise<void> | undefined;
 		const client: WebSocketClient = create({
