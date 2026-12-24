@@ -1,5 +1,5 @@
 // Markdown summary of reports/mutation.json for the PR comment:
-// node scripts/mutation-report.mjs <base commit> <head commit>
+// node scripts/mutation-report.mjs <base commit>
 // Lists only surviving mutants on lines the PR changes, so new code without a real test stands out.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -8,9 +8,9 @@ import config from "../stryker.config.mjs";
 const LIMIT = 20;
 const { files } = JSON.parse(readFileSync(config.jsonReporter.fileName, "utf8"));
 
-/** "file:line" of every line added or changed between the merge base and head. */
-function changedLines(base, head) {
-	const diff = execFileSync("git", ["diff", "--unified=0", "--no-ext-diff", `${base}...${head}`, "--", "src"], {
+/** "file:line" of every line that differs from `base` in the checked-out files, which are the ones Stryker mutated. */
+function changedLines(base) {
+	const diff = execFileSync("git", ["diff", "--unified=0", "--no-ext-diff", base, "--", "src"], {
 		encoding: "utf8",
 	});
 	const changed = new Set();
@@ -23,9 +23,9 @@ function changedLines(base, head) {
 	}
 	return changed;
 }
-const [base, head] = process.argv.slice(2);
-if (!base || !head) throw new Error("Usage: mutation-report.mjs <base commit> <head commit>");
-const changed = changedLines(base, head);
+const [base] = process.argv.slice(2);
+if (!base) throw new Error("Usage: mutation-report.mjs <base commit>");
+const changed = changedLines(base);
 
 const counts = { detected: 0, undetected: 0 };
 const survivors = [];

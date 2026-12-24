@@ -174,17 +174,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 2 # the merge commit and its parents
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Mutation tests (fails below the threshold in stryker.config.mjs)
         run: yarn test:mutation
       - name: Summarise
         if: ${{ !cancelled() }}
-        run: node scripts/mutation-report.mjs "$BASE" "$HEAD" | tee mutation-report.md >> "$GITHUB_STEP_SUMMARY"
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+        # The checkout is the PR merged into its base, and HEAD^1 is that base.
+        run: node scripts/mutation-report.mjs HEAD^1 | tee mutation-report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
