@@ -23,6 +23,7 @@ yarn install
 | `yarn test:coverage` | The same, failing below the coverage thresholds |
 | `yarn test:browser` | The built package in Chromium, Firefox and WebKit (once: `yarn playwright install chromium firefox webkit`) |
 | `yarn test:runtime node` (or `bun`, `deno`) | The built package in other runtimes |
+| `yarn test:scripts` | The scripts behind the mutation job in CI; run it after changing `scripts/mutation-*.mjs` |
 | `yarn test:mutation` | Mutation testing, about a minute; with `--incremental`, repeated runs test only what changed. CI skips it for PRs that change neither the source, its tests nor this setup; other PRs reuse the results of unchanged code, and the push after the merge tests everything. It fails below the threshold in `stryker.config.mjs` and lists what no test noticed on the changed lines in the PR comment |
 
 The browser and runtime tests need `yarn build` first. A failing chaos test prints its seed; repeat it with `CHAOS_SEED=<seed> yarn test`.

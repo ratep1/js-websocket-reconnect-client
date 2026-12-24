@@ -1,5 +1,5 @@
 import { Connection, type ConnectionEvents } from "./connection.ts";
-import { BINARY_TYPES, STATES } from "./constants.ts";
+import { STATES } from "./constants.ts";
 import { TypedEmitter } from "./emitter.ts";
 import { toError, WebSocketClientError } from "./errors.ts";
 import { Heartbeat } from "./heartbeat.ts";
@@ -58,6 +58,12 @@ function syntheticCloseEvent(code: number, reason: string): CloseEvent {
 		: ({ type: "close", target: null, ...init } as CloseEvent);
 }
 
+/** The time between two `close()`-like events in which messages are accepted; see `endSession()`. */
+interface Session {
+	/** Why messages accepted in it were dropped. */
+	ended?: Error;
+}
+
 function closedByClientError() {
 	return new WebSocketClientError("CLOSED_BY_CLIENT", "Connection closed by client");
 }
@@ -82,7 +88,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	private current: InternalState = { kind: "idle" };
 	private lastSocket: WebSocket | undefined;
 	private openWaiters: Waiter[] = [];
-	private closeWaiters: Array<() => void> = [];
+	private session: Session = {};
 	private readonly emitter: TypedEmitter<ClientEvents<In>>;
 	private readonly queue: OutgoingQueue;
 	private readonly heartbeat: Heartbeat;
@@ -100,13 +106,17 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (protocols) this.protocols = protocols;
 		this.options = resolveOptions(options ?? {});
 
-		const { clock, logger, maxQueueSize, heartbeatInterval, heartbeatTimeout, pingMessage } = this.options;
+		const { clock, logger, debug, maxQueueSize, heartbeatInterval, heartbeatTimeout, pingMessage } = this.options;
 		this.emitter = new TypedEmitter((error, type) =>
-			logger.error?.(`[WebSocketClient] "${String(type)}" listener threw:`, error),
+			logger.error(`[WebSocketClient] "${String(type)}" listener threw:`, error),
 		);
-		this.queue = new OutgoingQueue(maxQueueSize, clock, (error) =>
-			logger.warn?.("[WebSocketClient] queued message dropped:", error.message),
-		);
+		// As the first listener, so the log has the order of the events.
+		if (debug) {
+			this.on("statechange", ({ prev, next }) =>
+				logger.debug(`[WebSocketClient ${this.url}] ${prev.kind} → ${next.kind}`),
+			);
+		}
+		this.queue = new OutgoingQueue(maxQueueSize, clock);
 		this.heartbeat = new Heartbeat(
 			{
 				interval: heartbeatInterval,
@@ -139,7 +149,10 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return toPublicState(this.current);
 	}
 
-	/** The current socket, or the last one once disconnected. */
+	/**
+	 * The current socket, or the last one once disconnected. With a custom `WebSocketImpl` it is an
+	 * instance of that class, so only the members of `WebSocketLike` are certain to exist.
+	 */
 	get webSocket(): WebSocket | undefined {
 		return connectionOf(this.current)?.socket ?? this.lastSocket;
 	}
@@ -169,9 +182,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return socket ? (STATES[socket.readyState as keyof typeof STATES] ?? null) : null;
 	}
 
-	getBinaryType(): (typeof BINARY_TYPES)[keyof typeof BINARY_TYPES] | null {
-		const socket = this.webSocket;
-		return socket ? (BINARY_TYPES[socket.binaryType as keyof typeof BINARY_TYPES] ?? null) : null;
+	/** `"blob"` or `"arraybuffer"`, unless a custom `WebSocketImpl` supports more (`ws`: `"nodebuffer"`). */
+	getBinaryType(): string | null {
+		return this.webSocket?.binaryType ?? null;
 	}
 
 	getBufferedAmount(): number | null {
@@ -200,10 +213,13 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	 * Ignoring the promise never causes an unhandled rejection.
 	 */
 	connect(options: ConnectOptions = {}): Promise<void> {
-		if (this.current.kind === "open") return Promise.resolve();
+		const { current } = this;
+		// The connection was just lost and `reconnectPolicy` or `backoff` is running: it counts as disconnected.
+		const alive = connectionOf(current)?.isAlive;
+		if (current.kind === "open" && alive) return Promise.resolve();
 		const opened = this.waitForOpen(options.signal);
-		if (this.current.kind === "closing") this.replaceConnection();
-		else if (this.current.kind !== "connecting") this.startAttempt(0);
+		if (current.kind === "closing") this.replaceConnection();
+		else if (!alive) this.startAttempt(0);
 		return opened;
 	}
 
@@ -223,22 +239,26 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		this.closeGracefully(first, second as string | undefined);
 	}
 
-	/** `close()`, then wait for the close event (at most `timeout` ms; `Infinity` = no limit). */
-	shutdown(timeout = 5000): Promise<void> {
-		const hasSocket = connectionOf(this.current) !== undefined;
-		const done = hasSocket
-			? new Promise<void>((resolve) => {
-					const { clock } = this.options;
-					const limited = timeout !== Number.POSITIVE_INFINITY;
-					const timer = limited && clock.setTimeout(resolve, Math.min(timeout, MAX_DELAY));
-					this.closeWaiters.push(() => {
-						if (limited) clock.clearTimeout(timer);
-						resolve();
-					});
-				})
-			: Promise.resolve();
+	/**
+	 * `close()`, then wait for the close event (at most `timeout` ms; `Infinity` = no limit). After the
+	 * timeout the socket is still closing: only the waiting ends.
+	 */
+	async shutdown(timeout = 5000): Promise<void> {
+		const connection = connectionOf(this.current);
 		this.closeGracefully();
-		return done;
+		checkNumber("timeout", timeout);
+		if (!connection || connectionOf(this.current) !== connection) return;
+		const { clock } = this.options;
+		await new Promise<void>((resolve) => {
+			const finish = () => {
+				if (timer !== undefined) clock.clearTimeout(timer);
+				connection.closeWaiters.delete(finish);
+				resolve();
+			};
+			const timer =
+				timeout === Number.POSITIVE_INFINITY ? undefined : clock.setTimeout(finish, Math.min(timeout, MAX_DELAY));
+			connection.closeWaiters.add(finish);
+		});
 	}
 
 	/**
@@ -256,18 +276,29 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	 * Send now, or buffer until the next open. The message is encoded right away, online or not.
 	 * Returns `true` if sent or buffered, `false` if dropped (unserializable, queue full, socket
 	 * error, after `close()`, or once the client has stopped reconnecting — see `state.error`).
+	 * Encoding may run your code (a codec, `toJSON()`); if that closes the client, the message is dropped.
 	 */
 	send(data: Out): boolean {
+		const { logger } = this.options;
+		const { session } = this;
 		const stopped = this.stoppedError();
 		if (stopped) {
-			this.options.logger.warn?.(`[WebSocketClient] send() while closed (${stopped.code}) — message dropped`);
+			logger.warn(`[WebSocketClient] send() while closed (${stopped.code}) — message dropped`);
+			return false;
+		}
+		if (this.mustDrop()) {
+			logger.warn("[WebSocketClient] outgoing queue full — message dropped");
 			return false;
 		}
 		let payload: OutgoingPayload;
 		try {
 			payload = this.encode(data);
 		} catch (error) {
-			this.options.logger.error?.("[WebSocketClient] send() could not encode the message:", toError(error).message);
+			logger.error("[WebSocketClient] send() could not encode the message:", toError(error).message);
+			return false;
+		}
+		if (session.ended) {
+			logger.warn("[WebSocketClient] closed while encoding — message dropped");
 			return false;
 		}
 		const socket = this.writableSocket();
@@ -276,7 +307,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				socket.send(payload);
 				return true;
 			} catch (error) {
-				this.options.logger.error?.("[WebSocketClient] send() failed:", error);
+				logger.error("[WebSocketClient] send() failed:", error);
 				return false;
 			}
 		}
@@ -284,11 +315,11 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		try {
 			buffered = this.snapshot(payload);
 		} catch (error) {
-			this.options.logger.error?.("[WebSocketClient] send() could not buffer the message:", toError(error).message);
+			logger.error("[WebSocketClient] send() could not buffer the message:", toError(error).message);
 			return false;
 		}
 		if (!this.queue.push(buffered)) {
-			this.options.logger.warn?.("[WebSocketClient] outgoing queue full — message dropped");
+			logger.warn("[WebSocketClient] outgoing queue full — message dropped");
 			return false;
 		}
 		this.flushQueue();
@@ -298,18 +329,27 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	/**
 	 * Resolves once the message is handed to the socket. Rejects with a `WebSocketClientError`
 	 * (`QUEUE_FULL`, `SERIALIZE`, `SEND_FAILED`, `TIMEOUT`, `ABORTED`, `CLOSED_BY_CLIENT`, `RECONNECT_*`).
+	 * "Handed over" is not "delivered": for that, the server has to acknowledge the message.
 	 * A number argument is the timeout (legacy form).
 	 */
 	sendAsync(data: Out, options: SendAsyncOptions | number = {}): Promise<void> {
 		const { timeout = 10000, signal } = typeof options === "number" ? { timeout: options } : options;
-		const stopped = this.stoppedError();
-		if (stopped) return Promise.reject(stopped);
-		if (signal?.aborted) {
-			return Promise.reject(new WebSocketClientError("ABORTED", "sendAsync() aborted", { cause: signal.reason }));
-		}
+		const { session } = this;
+		const refused = () =>
+			session.ended ??
+			(signal?.aborted
+				? new WebSocketClientError("ABORTED", "sendAsync() aborted", { cause: signal.reason })
+				: undefined);
 		let payload: OutgoingPayload;
 		try {
+			checkNumber("timeout", timeout);
+			const error = this.stoppedError() ?? refused();
+			if (error) throw error;
+			if (this.mustDrop()) throw new WebSocketClientError("QUEUE_FULL", "Outgoing queue full");
 			payload = this.encode(data);
+			// Encoding may run code that closes the client or aborts the signal.
+			const late = refused();
+			if (late) throw late;
 		} catch (error) {
 			return Promise.reject(error);
 		}
@@ -320,12 +360,16 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				socket.send(payload);
 				return Promise.resolve();
 			} catch (error) {
+				const late = refused();
+				if (late) return Promise.reject(late);
 				// Still open: the socket refused this payload, and retrying will not help.
-				if (socket.readyState === SOCKET_OPEN) {
+				if (this.openSocket() === socket) {
 					return Promise.reject(new WebSocketClientError("SEND_FAILED", toError(error).message, { cause: error }));
 				}
 				// The socket is going away: buffer it for the next connection.
-				this.options.logger.error?.("[WebSocketClient] sendAsync() failed, buffering:", error);
+				this.options.logger.error("[WebSocketClient] sendAsync() failed, buffering:", error);
+				const last = refused(); // the logger may call the client too
+				if (last) return Promise.reject(last);
 			}
 		}
 		let buffered: OutgoingPayload;
@@ -340,6 +384,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	}
 
 	// ── Legacy single-handler API (deprecated, removed in 1.0) ───────────────
+	// Each slot subscribes a wrapper of its own: a handler that is also passed to `on()` stays there.
 
 	private readonly slots = {
 		open: new HandlerSlot<EventHandler>(),
@@ -353,7 +398,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return this.slots.open.current;
 	}
 	set onOpen(handler: EventHandler | undefined) {
-		this.slots.open.set(handler, (h) => this.on("open", h));
+		this.slots.open.set(handler, (h) => this.on("open", (event) => h(event)));
 	}
 
 	/** @deprecated Use `on("message")`. */
@@ -369,7 +414,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return this.slots.close.current;
 	}
 	set onClose(handler: CloseHandler | undefined) {
-		this.slots.close.set(handler, (h) => this.on("close", h));
+		this.slots.close.set(handler, (h) => this.on("close", (event) => h(event)));
 	}
 
 	/** @deprecated Use `on("error")`. */
@@ -377,7 +422,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return this.slots.error.current;
 	}
 	set onError(handler: ErrorHandler | undefined) {
-		this.slots.error.set(handler, (h) => this.on("error", h));
+		this.slots.error.set(handler, (h) => this.on("error", (event) => h(event)));
 	}
 
 	/** @deprecated Use `on("open", …)`. Replaces the previously set handler. */
@@ -408,17 +453,21 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			this.options.clock.clearTimeout(prev.timer);
 		}
 		const prevConnection = connectionOf(prev);
-		if (prevConnection && connectionOf(next) !== prevConnection) prevConnection.dispose();
+		if (prevConnection && connectionOf(next) !== prevConnection) {
+			// A socket that is still closing gets the arguments of `close()`, in case it was not told yet.
+			if (prev.kind === "closing") prevConnection.dispose(prev.code, prev.reason);
+			else prevConnection.dispose();
+		}
 		if (prev.kind === "open" && next.kind !== "open") this.heartbeat.stop();
 		// Entry action, before listeners run: a listener that leaves `open` stops it again.
 		if (next.kind === "open" && prev.kind !== "open") this.heartbeat.start();
 
-		this.debug(`${prev.kind} → ${next.kind}`);
 		this.emitter.emit("statechange", { prev: toPublicState(prev), next: toPublicState(next) });
 	}
 
 	private startAttempt(attempt: number): void {
 		const { WebSocketImpl, binaryType } = this.options;
+		const before = this.current;
 		const Impl = WebSocketImpl ?? (typeof WebSocket !== "undefined" ? WebSocket : undefined);
 		if (!Impl) {
 			this.fail(
@@ -430,19 +479,31 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			return;
 		}
 
-		let socket: WebSocket;
+		let connection: Connection | undefined;
+		let failure: WebSocketClientError | undefined;
 		try {
 			// The public getters expose the socket as a DOM `WebSocket`; custom implementations are
 			// only required to provide `WebSocketLike`.
-			socket = (this.protocols !== undefined ? new Impl(this.url, this.protocols) : new Impl(this.url)) as WebSocket;
+			const socket = (
+				this.protocols !== undefined ? new Impl(this.url, this.protocols) : new Impl(this.url)
+			) as WebSocket;
+			connection = new Connection(socket, this.connectionEvents);
+			if (binaryType) socket.binaryType = binaryType as BinaryType;
+			connection.attach();
 		} catch (error) {
-			// Invalid URL / protocols will not fix themselves — no retry.
-			this.fail(new WebSocketClientError("INVALID_SOCKET", toError(error).message, { cause: error }));
+			// Invalid URL, protocols or `binaryType` will not fix themselves — no retry.
+			failure = new WebSocketClientError("INVALID_SOCKET", toError(error).message, { cause: error });
+		}
+		// The implementation called back into the client: what that call decided is newer.
+		const superseded = this.current !== before;
+		if (superseded || !connection || failure) connection?.dispose();
+		if (superseded) return;
+		if (!connection || failure) {
+			this.fail(failure as WebSocketClientError);
 			return;
 		}
-		if (binaryType) socket.binaryType = binaryType;
-		this.lastSocket = socket;
-		this.setState({ kind: "connecting", attempt, connection: new Connection(socket, this.connectionEvents) });
+		this.lastSocket = connection.socket;
+		this.setState({ kind: "connecting", attempt, connection });
 	}
 
 	/**
@@ -454,41 +515,38 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		const hadSocket = connectionOf(state)?.isAlive === true;
 		const closeEvent = state.kind === "closing" ? syntheticCloseEvent(state.code ?? 1000, state.reason ?? "") : event;
 		this.startAttempt(0);
-		if (!hadSocket) return;
-		this.resolveCloseWaiters();
-		if (closeEvent) this.emitter.emit("close", closeEvent);
+		if (hadSocket && closeEvent) this.emitter.emit("close", closeEvent);
 	}
 
 	private closeGracefully(code?: number, reason?: string): void {
-		const error = closedByClientError();
-		this.settleOpenWaiters(error);
-		this.queue.rejectAll(error);
-
 		const state = this.current;
-		switch (state.kind) {
-			case "connecting":
-			case "open":
-				// Keep the connection so its real close event still reaches listeners.
-				state.connection.close(code, reason);
-				this.setState({ kind: "closing", connection: state.connection, code, reason });
-				return;
-			case "closing":
-				return;
-			case "closed":
-				if (state.reason !== "client") this.setState({ kind: "closed", reason: "client" });
-				this.resolveCloseWaiters();
-				return;
-			case "idle":
-			case "waiting":
-				this.setState({ kind: "closed", reason: "client" });
-				this.resolveCloseWaiters();
-				return;
+		if (state.kind === "closing") return;
+		const logDropped = this.endSession(closedByClientError());
+		if (state.kind === "connecting" || state.kind === "open") {
+			const { connection } = state;
+			// Keep the connection so its real close event still reaches listeners. The state comes first,
+			// because an implementation may call `onclose` from inside `close()`.
+			this.setState({ kind: "closing", connection, code, reason });
+			// Unless a `statechange` listener replaced the socket, or it was lost before (see `handleDisconnect`).
+			if (connectionOf(this.current) === connection && connection.isAlive)
+				this.closeConnection(connection, code, reason);
+		} else if (state.kind !== "closed" || state.reason !== "client") {
+			this.setState({ kind: "closed", reason: "client" });
+		}
+		logDropped();
+	}
+
+	/** Close a socket and wait for its close event, or report one when the socket cannot be closed. */
+	private closeConnection(connection: Connection, code?: number, reason?: string): void {
+		if (!connection.close(code, reason)) {
+			this.handleClose(connection, syntheticCloseEvent(1006, "The socket could not be closed"));
 		}
 	}
 
-	/** After losing a connection: wait and retry, or stop. */
+	/** After losing a connection, which is no longer alive: wait and retry, or stop. */
 	private handleDisconnect(event: CloseEvent, attempt: number): void {
 		const { shouldReconnect, reconnectPolicy, backoff, clock, logger } = this.options;
+		const lost = this.current;
 		const next = attempt + 1;
 		let announce: (() => void) | undefined;
 
@@ -498,7 +556,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		let callbackError: WebSocketClientError | undefined;
 		try {
 			allowed = shouldReconnect && reconnectPolicy(event, next);
-			if (allowed) delay = backoff.delay(next);
+			if (allowed && this.current === lost) delay = backoff.delay(next);
 			if (delay !== null) {
 				checkNumber("backoff.delay()", delay);
 				delay = Math.min(delay, MAX_DELAY);
@@ -511,15 +569,21 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			);
 		}
 
-		if (callbackError) {
-			logger.error?.("[WebSocketClient]", callbackError.message);
+		if (callbackError) logger.error("[WebSocketClient]", callbackError.message);
+		if (this.current !== lost) {
+			// The callback called close(), connect() or restart(): that decision is newer. No event will
+			// come from the lost socket anymore, so finish closing and report its close here.
+			if (this.current.kind === "closing" && connectionOf(this.current) === connectionOf(lost)) {
+				this.setState({ kind: "closed", reason: "client" });
+			}
+		} else if (callbackError) {
 			this.stop("fatal", callbackError);
 		} else if (!allowed) {
 			this.stop("policy", new WebSocketClientError("RECONNECT_REJECTED", `Connection closed (code ${event.code})`));
 		} else if (delay === null) {
-			logger.warn?.(`[WebSocketClient] giving up after ${attempt} reconnect attempts`);
 			const error = new WebSocketClientError("RECONNECT_EXHAUSTED", "Reconnect attempts exhausted");
 			this.stop("exhausted", error);
+			logger.warn(`[WebSocketClient] giving up after ${attempt} reconnect attempts`);
 			announce = () => {
 				// A listener may already have called connect(): then the client has not given up.
 				if (this.current.kind === "closed" && this.current.error === error) {
@@ -538,7 +602,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			};
 		}
 
-		this.resolveCloseWaiters();
 		this.emitter.emit("close", event);
 		announce?.();
 	}
@@ -547,17 +610,31 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (this.current.kind === "waiting" && this.current.timer === timer) this.startAttempt(this.current.attempt);
 	}
 
-	// Pending work is settled before the state change, so anything a `statechange` listener starts
-	// (e.g. a new `connect()`) is not rejected along with it.
 	private stop(reason: "policy" | "exhausted" | "fatal", error: WebSocketClientError): void {
-		this.queue.rejectAll(error);
+		const logDropped = this.endSession(error);
 		this.setState({ kind: "closed", reason, error });
+		logDropped();
 	}
 
 	private fail(error: WebSocketClientError): void {
-		this.options.logger.error?.("[WebSocketClient]", error.message);
-		this.settleOpenWaiters(error);
 		this.stop("fatal", error);
+		this.options.logger.error("[WebSocketClient]", error.message);
+	}
+
+	/**
+	 * Drop buffered messages and pending promises, also of messages being encoded right now. Called
+	 * before the state change, so what a `statechange` listener starts (e.g. a new `connect()`) is not
+	 * rejected along with it. Returns a function that logs, for after the change: a logger may call
+	 * the client too.
+	 */
+	private endSession(error: Error): () => void {
+		this.session.ended = error;
+		this.session = {};
+		this.settleOpenWaiters(error);
+		const dropped = this.queue.rejectAll(error);
+		return () => {
+			if (dropped) this.options.logger.warn(`[WebSocketClient] ${dropped} queued message(s) dropped:`, error.message);
+		};
 	}
 
 	// ── Connection events ─────────────────────────────────────────────────────
@@ -565,13 +642,15 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	private handleOpen(connection: Connection, event: Event): void {
 		const state = this.current;
 		if (state.kind !== "connecting" || state.connection !== connection) return;
-		this.setState({ kind: "open", connection, attempt: state.attempt, openedAt: this.options.clock.now() });
+		const opened: InternalState = { kind: "open", connection, attempt: state.attempt, openedAt: this.elapsed() };
+		this.setState(opened);
 		// A `statechange` listener may have called close() or restart().
-		if (connectionOf(this.current) !== connection || this.current.kind !== "open") return;
+		if (this.current !== opened) return;
 		this.settleOpenWaiters();
 		// Buffered (older) messages go out before anything sent from "open" listeners.
 		this.flushQueue();
-		this.emitter.emit("open", event);
+		// So may a socket that fails while it is written to.
+		if (this.current === opened) this.emitter.emit("open", event);
 	}
 
 	private handleMessage(connection: Connection, event: MessageEvent): void {
@@ -586,15 +665,16 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 					? cause
 					: new WebSocketClientError("DECODE", `Failed to decode message: ${toError(cause).message}`, { cause });
 			if (this.emitter.listenerCount("messageerror")) this.emitter.emit("messageerror", { error, event });
-			else this.options.logger.error?.("[WebSocketClient] failed to decode message:", error);
+			else this.options.logger.error("[WebSocketClient] failed to decode message:", error);
 			return;
 		}
 		this.emitter.emit("message", { data, event });
 	}
 
 	private handleError(connection: Connection, event: Event): void {
+		if (connectionOf(this.current) !== connection) return;
 		this.emitter.emit("error", event);
-		if (this.options.errorPolicy === "close") connection.close();
+		if (this.options.errorPolicy === "close" && connection.isAlive) this.closeConnection(connection);
 	}
 
 	private handleClose(connection: Connection, event: CloseEvent): void {
@@ -603,7 +683,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 		if (state.kind === "closing") {
 			this.setState({ kind: "closed", reason: "client" });
-			this.resolveCloseWaiters();
 			this.emitter.emit("close", event);
 			return;
 		}
@@ -612,6 +691,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				new WebSocketClientError("CONNECT_FAILED", `WebSocket closed before opening (code ${event.code})`),
 			);
 		}
+		connection.dispose(); // already released, unless the socket could not be closed
 		const attempt =
 			state.kind === "connecting" ? state.attempt : state.kind === "open" ? this.attemptAfterOpen(state) : 0;
 		this.handleDisconnect(event, attempt);
@@ -620,17 +700,26 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	private handleHeartbeatTimeout(): void {
 		const state = this.current;
 		if (state.kind !== "open") return;
-		this.options.logger.warn?.("[WebSocketClient] heartbeat timeout — reconnecting");
+		// Its own close event may take minutes; from here on this is an ordinary lost connection.
+		state.connection.dispose();
 		this.handleDisconnect(syntheticCloseEvent(1006, "Heartbeat timeout"), this.attemptAfterOpen(state));
+		// Last, so a logger that calls the client is not overruled.
+		const { logger, heartbeatTimeout } = this.options;
+		logger.warn(`[WebSocketClient] heartbeat timeout: nothing received for ${heartbeatTimeout} ms`);
 	}
 
 	/** A connection that stayed open long enough starts the backoff over; a quick drop continues it. */
 	private attemptAfterOpen(state: Extract<InternalState, { kind: "open" }>): number {
-		const stable = this.options.clock.now() - state.openedAt >= this.options.resetBackoffAfter;
+		const stable = this.elapsed() - state.openedAt >= this.options.resetBackoffAfter;
 		return stable ? 0 : state.attempt;
 	}
 
 	// ── Helpers ───────────────────────────────────────────────────────────────
+
+	private elapsed(): number {
+		const { clock } = this.options;
+		return clock.monotonic ? clock.monotonic() : clock.now();
+	}
 
 	/** Encode with the codec; failures become `SERIALIZE` errors. */
 	private encode(data: Out): OutgoingPayload {
@@ -658,36 +747,40 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return state.reason === "client" ? closedByClientError() : state.error;
 	}
 
-	/** The socket to write to directly: open, actually OPEN (not CLOSING), and nothing queued ahead. */
-	private writableSocket(): WebSocket | undefined {
+	/** The socket if it takes messages now: a CLOSING one ignores them without an error. */
+	private openSocket(): WebSocket | undefined {
 		const state = this.current;
-		if (state.kind !== "open" || this.queue.size > 0) return undefined;
+		if (state.kind !== "open" || !state.connection.isAlive) return undefined;
 		return state.connection.socket.readyState === SOCKET_OPEN ? state.connection.socket : undefined;
 	}
 
+	/** The socket to write to directly, unless older messages are waiting. */
+	private writableSocket(): WebSocket | undefined {
+		return this.queue.size > 0 ? undefined : this.openSocket();
+	}
+
+	/** Neither sending nor buffering is possible, so there is no point in encoding. */
+	private mustDrop(): boolean {
+		return this.queue.isFull && !this.writableSocket();
+	}
+
 	private flushQueue(): void {
-		const state = this.current;
-		if (state.kind !== "open" || state.connection.socket.readyState !== SOCKET_OPEN) return;
-		const { socket } = state.connection;
-		try {
-			this.queue.drain(
-				(payload) => socket.send(payload),
-				// Refused while still open: that payload is the problem, drop it so it cannot block the rest.
-				() => socket.readyState !== SOCKET_OPEN,
-			);
-		} catch (error) {
-			// The socket went away: the message stays at the head of the queue for the next open.
-			this.options.logger.error?.("[WebSocketClient] failed to send queued message:", error);
-		}
+		this.queue.drain(
+			() => this.openSocket(),
+			(error, dropped) =>
+				this.options.logger.error(
+					`[WebSocketClient] failed to send queued message${dropped ? ", message dropped" : ""}:`,
+					error,
+				),
+		);
 	}
 
 	private sendPing(ping: () => string): void {
-		const state = this.current;
-		if (state.kind !== "open") return;
 		try {
-			state.connection.socket.send(ping());
+			const message = ping();
+			this.openSocket()?.send(message);
 		} catch (error) {
-			this.options.logger.warn?.("[WebSocketClient] ping failed:", error);
+			this.options.logger.warn("[WebSocketClient] ping failed:", error);
 		}
 	}
 
@@ -721,19 +814,5 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			if (error) waiter.reject(error);
 			else waiter.resolve();
 		}
-	}
-
-	/**
-	 * Resolves the `shutdown()` calls made so far. Called before emitting `close`, so a `close`
-	 * listener that calls `shutdown()` again waits for the next close instead of resolving at once.
-	 */
-	private resolveCloseWaiters(): void {
-		const waiters = this.closeWaiters;
-		this.closeWaiters = [];
-		for (const waiter of waiters) waiter();
-	}
-
-	private debug(message: string): void {
-		if (this.options.debug) this.options.logger.debug?.(`[WebSocketClient ${this.url}] ${message}`);
 	}
 }

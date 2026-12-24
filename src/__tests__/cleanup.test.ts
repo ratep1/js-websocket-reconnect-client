@@ -103,7 +103,7 @@ describe("AbortSignal", () => {
 		const sent = client.sendAsync("x", { signal });
 		const reason = new Error("late");
 		controller.abort(reason);
-		await expect(sent).rejects.toMatchObject({ code: "ABORTED", message: "sendAsync aborted", cause: reason });
+		await expect(sent).rejects.toMatchObject({ code: "ABORTED", message: "sendAsync() aborted", cause: reason });
 	});
 
 	it("sendAsync() removes its listener once the message is sent", async () => {
@@ -255,7 +255,7 @@ describe("events caused by listeners", () => {
 		client.once("statechange", () => {
 			throw new Error("listener");
 		});
-		expect(() => client.restart()).toThrow("logger");
+		expect(() => client.restart()).not.toThrow();
 		const listener = vi.fn();
 		client.on("statechange", listener);
 		client.close();

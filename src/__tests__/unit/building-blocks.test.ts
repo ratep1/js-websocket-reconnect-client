@@ -114,62 +114,108 @@ describe("TypedEmitter: the same function in on() and once()", () => {
 
 describe("OutgoingQueue", () => {
 	it("is bounded", () => {
-		const queue = new OutgoingQueue(1, manualClock(), vi.fn());
+		const queue = new OutgoingQueue(1, manualClock());
 		expect(queue.push("a")).toBe(true);
 		expect(queue.push("b")).toBe(false);
 		return expect(queue.pushAwaitable("c")).rejects.toMatchObject({ code: "QUEUE_FULL" });
 	});
 
 	it("drains in order and resolves awaitable items", async () => {
-		const queue = new OutgoingQueue(10, manualClock(), vi.fn());
+		const queue = new OutgoingQueue(10, manualClock());
 		const written: unknown[] = [];
 		queue.push("a");
 		const b = queue.pushAwaitable("b");
-		queue.drain(
-			(p) => written.push(p),
-			() => true,
-		);
+		const socket = { send: (p: unknown) => written.push(p) };
+		queue.drain(() => socket, vi.fn());
 		await b;
 		expect(written).toEqual(["a", "b"]);
 		expect(queue.size).toBe(0);
 	});
 
-	it("keeps the head item when writing fails", () => {
-		const queue = new OutgoingQueue(10, manualClock(), vi.fn());
+	it("keeps the head item when the socket went away while writing", () => {
+		const queue = new OutgoingQueue(10, manualClock());
 		queue.push("a");
-		expect(() =>
-			queue.drain(
-				() => {
-					throw new Error("socket");
-				},
-				() => true,
-			),
-		).toThrow("socket");
+		let open = true;
+		const socket = {
+			send: () => {
+				open = false;
+				throw new Error("socket");
+			},
+		};
+		const onError = vi.fn();
+		queue.drain(() => (open ? socket : undefined), onError);
+		expect(onError.mock.calls).toEqual([[new Error("socket"), false]]);
 		expect(queue.size).toBe(1);
 	});
 
-	it("drops an item the writer refuses and continues, when told not to retry", async () => {
-		const onDropped = vi.fn();
-		const queue = new OutgoingQueue(10, manualClock(), onDropped);
+	it("drops an item the socket refuses while open, and continues", async () => {
+		const queue = new OutgoingQueue(10, manualClock());
 		const written: unknown[] = [];
 		queue.push("bad");
 		const awaited = queue.pushAwaitable("bad");
 		queue.push("ok");
-		queue.drain(
-			(p) => {
+		const socket = {
+			send: (p: unknown) => {
 				if (p === "bad") throw new TypeError("nope");
 				written.push(p);
 			},
-			() => false,
-		);
+		};
+		const onError = vi.fn();
+		queue.drain(() => socket, onError);
 		await expect(awaited).rejects.toMatchObject({ code: "SEND_FAILED" });
-		expect(onDropped).toHaveBeenCalledTimes(1);
+		// The awaited one is reported through its promise only.
+		expect(onError.mock.calls).toEqual([[new TypeError("nope"), true]]);
 		expect(written).toEqual(["ok"]);
+	});
+
+	it("asks for the socket before every write and pauses without one", () => {
+		const queue = new OutgoingQueue(10, manualClock());
+		for (const payload of ["a", "b", "c"]) queue.push(payload);
+		const written: unknown[] = [];
+		const socket = { send: (p: unknown) => written.push(p) };
+		queue.drain(() => (written.length < 2 ? socket : undefined), vi.fn());
+		expect(written).toEqual(["a", "b"]);
+		expect(queue.size).toBe(1);
+	});
+
+	it("does not touch the next item when the current one is removed while it is written", async () => {
+		const queue = new OutgoingQueue(10, manualClock());
+		const controller = new AbortController();
+		const first = queue.pushAwaitable("a", { signal: controller.signal });
+		const second = queue.pushAwaitable("b");
+		const written: unknown[] = [];
+		const socket = {
+			send: (p: unknown) => {
+				if (p === "a") controller.abort();
+				written.push(p);
+			},
+		};
+		queue.drain(() => socket, vi.fn());
+		await expect(first).rejects.toMatchObject({ code: "ABORTED" });
+		await second;
+		expect(written).toEqual(["a", "b"]);
+	});
+
+	it("writes messages added during a write once, after the others", () => {
+		const queue = new OutgoingQueue(10, manualClock());
+		const written: unknown[] = [];
+		const socket = {
+			send: (p: unknown) => {
+				written.push(p);
+				if (p !== "a") return;
+				queue.push("c");
+				queue.drain(() => socket, vi.fn());
+			},
+		};
+		queue.push("a");
+		queue.push("b");
+		queue.drain(() => socket, vi.fn());
+		expect(written).toEqual(["a", "b", "c"]);
 	});
 
 	it("times out and aborts awaitable items", async () => {
 		const clock = manualClock();
-		const queue = new OutgoingQueue(10, clock, vi.fn());
+		const queue = new OutgoingQueue(10, clock);
 		const timedOut = queue.pushAwaitable("a", { timeout: 100 });
 		const controller = new AbortController();
 		const aborted = queue.pushAwaitable("b", { signal: controller.signal });
@@ -178,17 +224,15 @@ describe("OutgoingQueue", () => {
 		await expect(timedOut).rejects.toMatchObject({ code: "TIMEOUT" });
 		await expect(aborted).rejects.toMatchObject({ code: "ABORTED" });
 		expect(queue.size).toBe(0);
-		await expect(queue.pushAwaitable("c", { signal: controller.signal })).rejects.toMatchObject({ code: "ABORTED" });
 	});
 
 	it("rejectAll settles everything", async () => {
-		const onDropped = vi.fn();
-		const queue = new OutgoingQueue(10, manualClock(), onDropped);
+		const queue = new OutgoingQueue(10, manualClock());
 		queue.push("a");
 		const b = queue.pushAwaitable("b");
-		queue.rejectAll(new Error("closed"));
+		expect(queue.rejectAll(new Error("closed")), "messages without a promise").toBe(1);
 		await expect(b).rejects.toThrow("closed");
-		expect(onDropped).toHaveBeenCalledTimes(1);
+		expect(queue.size).toBe(0);
 	});
 });
 
@@ -267,6 +311,7 @@ describe("Connection", () => {
 		const socket = new MockWebSocket("ws://x");
 		const events: ConnectionEvents = { open: vi.fn(), message: vi.fn(), error: vi.fn(), close: vi.fn() };
 		const connection = new Connection(socket as unknown as WebSocket, events);
+		connection.attach();
 		return { socket, events, connection };
 	}
 

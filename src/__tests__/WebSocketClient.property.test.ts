@@ -5,7 +5,6 @@ import WebSocketClient, { constantBackoff, exponentialBackoff } from "../index.t
 import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 const RUNS = 3000;
-const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -21,12 +20,22 @@ const step = fc.oneof(
 	{ weight: 4, arbitrary: fc.record({ type: fc.constant("call" as const), call: clientCall }) },
 	{ weight: 5, arbitrary: fc.record({ type: fc.constant("socket" as const), event: socketEvent, index: fc.nat(3) }) },
 	{ weight: 2, arbitrary: fc.record({ type: fc.constant("wait" as const), ms: fc.integer({ min: 0, max: 400 }) }) },
-	// The next event of this type makes its listener call back into the client.
+	// The next event of this type, or the next run of this hook, calls back into the client.
 	{
 		weight: 2,
 		arbitrary: fc.record({
 			type: fc.constant("react" as const),
-			on: fc.constantFrom("open", "close", "statechange", "reconnecting"),
+			on: fc.constantFrom(
+				"open",
+				"close",
+				"statechange",
+				"reconnecting",
+				"policy",
+				"backoff",
+				"encode",
+				"write",
+				"log",
+			),
 			call: clientCall,
 		}),
 	},
@@ -38,24 +47,67 @@ describe("client under random sequences of events", () => {
 		await fc.assert(
 			fc.asyncProperty(
 				fc.array(step, { maxLength: 40 }),
-				fc.record({ maxAttempts: fc.nat(4), heartbeat: fc.boolean(), resetBackoffAfter: fc.constantFrom(0, 50) }),
+				fc.record({
+					maxAttempts: fc.nat(4),
+					heartbeat: fc.boolean(),
+					resetBackoffAfter: fc.constantFrom(0, 50),
+					/** The implementation calls `onclose` from inside `close()`. */
+					closesAtOnce: fc.boolean(),
+					/** Every n-th write leaves the socket CLOSING, which then ignores messages silently. */
+					failingWrite: fc.constantFrom(0, 1, 3),
+				}),
 				async (steps, config) => {
 					MockWebSocket.reset();
 					vi.clearAllTimers();
 					const wire: number[] = [];
+					let { failingWrite } = config;
 					class LoggedSocket extends MockWebSocket {
 						override send(data: unknown) {
+							if (this.readyState !== MockWebSocket.OPEN) return;
 							super.send(data);
-							if (data !== "ping") wire.push(Number(data));
+							if (data === "ping") return;
+							wire.push(Number(data));
+							if (failingWrite && this.sent.length % failingWrite === 0) {
+								this.readyState = MockWebSocket.CLOSING;
+							}
+							react("write");
+						}
+						override close(code?: number, reason?: string) {
+							const wasClosed = this.readyState === MockWebSocket.CLOSED;
+							super.close(code, reason);
+							if (config.closesAtOnce && !wasClosed) this.simulateClose(code ?? 1000, reason);
 						}
 					}
-					const client = new WebSocketClient<unknown, string>("ws://property.test", undefined, {
+					const reactions: Array<{ on: string; call: Call }> = [];
+					const react = (type: string) => {
+						const index = reactions.findIndex((reaction) => reaction.on === type);
+						if (index >= 0) call((reactions.splice(index, 1)[0] as { call: Call }).call);
+					};
+					const log = () => react("log");
+					const backoff = exponentialBackoff({ base: 10, max: 80, jitter: 0, maxAttempts: config.maxAttempts });
+					const client = new WebSocketClient<unknown, { id: number }>("ws://property.test", undefined, {
 						WebSocketImpl: LoggedSocket,
-						logger: silent,
-						backoffBase: 10,
-						backoffMax: 80,
-						backoffJitter: 0,
-						reconnectRetryMaxNumber: config.maxAttempts,
+						logger: { debug: log, warn: log, error: log },
+						debug: true,
+						backoff: {
+							delay(attempt) {
+								react("backoff");
+								return backoff.delay(attempt);
+							},
+						},
+						reconnectPolicy: () => {
+							react("policy");
+							return true;
+						},
+						codec: {
+							encode(data) {
+								react("encode");
+								// Messages go out in the order their encoding finished: one sent from here is first.
+								data.id = nextId++;
+								return String(data.id);
+							},
+							decode: (data) => data,
+						},
 						resetBackoffAfter: config.resetBackoffAfter,
 						...(config.heartbeat ? { heartbeatInterval: 30, heartbeatTimeout: 100, pingMessage: "ping" } : {}),
 					});
@@ -73,10 +125,10 @@ describe("client under random sequences of events", () => {
 					const call = (name: Call) => {
 						if (name === "connect") track(client.connect());
 						else if (name === "shutdown") track(client.shutdown(100));
-						else if (name === "sendAsync") track(client.sendAsync(String(nextId++), { timeout: 50 }));
+						else if (name === "sendAsync") track(client.sendAsync({ id: 0 }, { timeout: 50 }));
 						else if (name === "send") {
-							const id = nextId++;
-							if (client.send(String(id))) accepted.push(id);
+							const message = { id: 0 };
+							if (client.send(message)) accepted.push(message.id);
 						} else client[name]();
 					};
 
@@ -91,12 +143,8 @@ describe("client under random sequences of events", () => {
 					client.on("open", () => {
 						if (client.state.kind !== "open") violations.push(`"open" emitted while ${client.state.kind}`);
 					});
-					const reactions: Array<{ on: string; call: Call }> = [];
 					for (const type of ["open", "close", "statechange", "reconnecting"] as const) {
-						client.on(type, () => {
-							const index = reactions.findIndex((reaction) => reaction.on === type);
-							if (index >= 0) call((reactions.splice(index, 1)[0] as { call: Call }).call);
-						});
+						client.on(type, () => react(type));
 					}
 
 					// Registered last, after the listeners that change the state.
@@ -144,6 +192,7 @@ describe("client under random sequences of events", () => {
 
 					// Recovery: whatever happened, the client can connect again and delivers what it accepted.
 					reactions.length = 0;
+					failingWrite = 0;
 					for (let i = 0; i < 20 && client.state.kind !== "open"; i++) {
 						track(client.connect());
 						const ws = MockWebSocket.last;

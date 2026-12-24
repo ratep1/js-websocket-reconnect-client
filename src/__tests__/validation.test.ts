@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { systemClock } from "../clock.ts";
 import CjsDefault from "../default.ts";
 import {
 	constantBackoff,
@@ -64,9 +65,50 @@ describe("option validation", () => {
 		["logger", null, "logger must be of type object, got null"],
 		["reconnectPolicy", true, "reconnectPolicy must be of type function, got true"],
 		["WebSocketImpl", {}, "WebSocketImpl must be of type function, got object"],
-		["maxQueueSize", "10", 'maxQueueSize must be a number >= 0, got "10"'],
+		["maxQueueSize", "10", 'maxQueueSize must be a whole number >= 0 or Infinity, got "10"'],
+		["maxQueueSize", 1.5, "maxQueueSize must be a whole number >= 0 or Infinity, got 1.5"],
+		["reconnectRetryMaxNumber", 2.5, "reconnectRetryMaxNumber must be a whole number >= 0 or Infinity, got 2.5"],
+		["backoff", {}, "backoff.delay must be a function, got undefined"],
+		["codec", { encode: String }, "codec.decode must be a function, got undefined"],
+		["codec", { decode: String }, "codec.encode must be a function, got undefined"],
+		["clock", {}, "clock.now must be a function, got undefined"],
+		["clock", { ...systemClock, clearInterval: 1 }, "clock.clearInterval must be a function, got 1"],
+		["clock", { ...systemClock, monotonic: 1 }, "clock.monotonic must be a function, got 1"],
+		["logger", { warn: "x" }, 'logger.warn must be a function, got "x"'],
 	])("%s: %j", (name, value, message) => {
 		expect(() => create({ [name]: value })).toThrow(invalid(message));
+	});
+
+	it("accepts methods inherited from a class", () => {
+		class Backoff {
+			delay() {
+				return 5;
+			}
+		}
+		expect(create({ backoff: new Backoff() }).options.backoff.delay(1)).toBe(5);
+	});
+
+	it("checks binaryType, unless a custom implementation may support more", () => {
+		const native = (binaryType: string) =>
+			new WebSocketClient("ws://x", undefined, { binaryType } as unknown as WebSocketClientOptions);
+		expect(() => native("nodebuffer")).toThrow(invalid('binaryType must be "blob" or "arraybuffer", got "nodebuffer"'));
+		expect(native("blob").options.binaryType).toBe("blob");
+		expect(native("arraybuffer").options.binaryType).toBe("arraybuffer");
+		const client = create({ binaryType: "nodebuffer" });
+		expect(client.getBinaryType()).toBeNull();
+		client.connect().catch(() => {});
+		expect(MockWebSocket.last.binaryType).toBe("nodebuffer");
+		expect(client.getBinaryType()).toBe("nodebuffer");
+	});
+
+	it.each([Number.NaN, -1, "50"])("sendAsync() and shutdown() reject the timeout %j", async (timeout) => {
+		const error = { code: "INVALID_OPTIONS", message: expect.stringMatching(/^timeout must be/) };
+		const client = create();
+		await expect(client.sendAsync("x", { timeout: timeout as number })).rejects.toMatchObject(error);
+		if (typeof timeout === "number") await expect(client.sendAsync("x", timeout)).rejects.toMatchObject(error);
+		expect(client.getQueueSize()).toBe(0);
+		await expect(client.shutdown(timeout as number)).rejects.toMatchObject(error);
+		expect(client.state, "still closed").toEqual({ kind: "closed", reason: "client" });
 	});
 
 	it("rejects options that are not an object", () => {
@@ -112,12 +154,13 @@ describe("option validation", () => {
 });
 
 describe("backoff validation", () => {
-	it.each(["base", "max", "jitter", "maxAttempts"])("exponentialBackoff checks %s", (name) => {
-		expect(() => exponentialBackoff({ [name]: Number.NaN })).toThrow(
-			invalid(
-				`${name} must be a number ${name === "base" || name === "jitter" ? "from 0 to 2147483647" : ">= 0"}, got NaN`,
-			),
-		);
+	it.each([
+		["base", "a number from 0 to 2147483647"],
+		["max", "a number >= 0"],
+		["jitter", "a number from 0 to 2147483647"],
+		["maxAttempts", "a whole number >= 0 or Infinity"],
+	])("exponentialBackoff checks %s", (name, expected) => {
+		expect(() => exponentialBackoff({ [name]: Number.NaN })).toThrow(invalid(`${name} must be ${expected}, got NaN`));
 	});
 
 	it("exponentialBackoff rejects max below a given base", () => {

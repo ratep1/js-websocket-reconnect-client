@@ -31,5 +31,10 @@ export class WebSocketClientError extends Error {
 }
 
 export function toError(value: unknown): Error {
-	return value instanceof Error ? value : new Error(String(value));
+	try {
+		return value instanceof Error ? value : new Error(String(value));
+	} catch {
+		// `Object.create(null)` and the like cannot be converted to a string.
+		return new Error("Unknown error");
+	}
 }

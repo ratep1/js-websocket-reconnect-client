@@ -19,3 +19,9 @@ export function checkNumber(name: string, value: unknown, max: number = Number.P
 	const expected = max === Number.POSITIVE_INFINITY ? "a number >= 0" : `a number from 0 to ${max}`;
 	check(name, value, typeof value === "number" && value >= 0 && value <= max, expected);
 }
+
+/** A whole number >= 0, or `Infinity` for "no limit". */
+export function checkCount(name: string, value: unknown): void {
+	const valid = value === Number.POSITIVE_INFINITY || (Number.isInteger(value) && (value as number) >= 0);
+	check(name, value, valid, "a whole number >= 0 or Infinity");
+}

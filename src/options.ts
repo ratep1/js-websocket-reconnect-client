@@ -2,13 +2,27 @@ import { type Clock, systemClock } from "./clock.ts";
 import type { WebSocketConstructor } from "./connection.ts";
 import { type BackoffStrategy, exponentialBackoff } from "./strategies/backoff.ts";
 import { type Codec, jsonCodec, rawCodec } from "./strategies/codec.ts";
-import { check, checkNumber, MAX_DELAY } from "./validate.ts";
+import { check, checkCount, checkNumber, MAX_DELAY } from "./validate.ts";
 
 export interface Logger {
 	debug?: (...args: unknown[]) => void;
 	info?: (...args: unknown[]) => void;
 	warn?: (...args: unknown[]) => void;
 	error?: (...args: unknown[]) => void;
+}
+
+/** The given logger, looked up on every call; one that is missing a method or throws cannot interrupt the client. */
+function safeLogger(logger: Logger): Required<Logger> {
+	const method =
+		(level: keyof Logger) =>
+		(...args: unknown[]) => {
+			try {
+				logger[level]?.(...args);
+			} catch {
+				// There is nowhere left to report it.
+			}
+		};
+	return { debug: method("debug"), info: method("info"), warn: method("warn"), error: method("error") };
 }
 
 /**
@@ -69,8 +83,8 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 
 	/** WebSocket implementation instead of the global `WebSocket` (e.g. `ws` on Node.js < 22). */
 	WebSocketImpl?: WebSocketConstructor;
-	/** `binaryType` applied to every new socket. */
-	binaryType?: BinaryType;
+	/** `binaryType` applied to every new socket. Other values than the standard ones need a `WebSocketImpl` that supports them. */
+	binaryType?: BinaryType | (string & Record<never, never>); // still suggests the standard values
 	/** Time source and timers. Default: the global timers. */
 	clock?: Clock;
 	/** Receives warnings, errors and (with `debug`) lifecycle logs. Default: `console`. */
@@ -97,9 +111,10 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
 	pingMessage: string | (() => string);
 	errorPolicy: "notify" | "close";
 	WebSocketImpl: WebSocketConstructor | undefined;
-	binaryType: BinaryType | undefined;
+	binaryType: string | undefined;
 	clock: Clock;
-	logger: Logger;
+	/** Wraps the given logger, so an exception from it is ignored. */
+	logger: Required<Logger>;
 	debug: boolean;
 }
 
@@ -131,17 +146,33 @@ const SAMPLES: Record<string, unknown> = {
 	WebSocketImpl: resolveOptions,
 	binaryType: "",
 };
+/** Methods an option must have. */
+const REQUIRED: Record<string, string[]> = {
+	backoff: ["delay"],
+	codec: ["encode", "decode"],
+	clock: ["now", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+};
+/** Methods an option may have. */
+const OPTIONAL: Record<string, string[]> = { clock: ["monotonic"], logger: ["debug", "info", "warn", "error"] };
+const COUNTS = ["reconnectRetryMaxNumber", "maxQueueSize"];
 /** Numbers that never become a timer delay as they are, so they have no upper limit. */
-const UNLIMITED = ["backoffMax", "reconnectRetryMaxNumber", "resetBackoffAfter", "maxQueueSize"];
+const UNLIMITED = ["backoffMax", "resetBackoffAfter"];
 
 /** For values TypeScript cannot check: plain JavaScript, configuration files, environment variables. */
 function validate(given: Record<string, unknown>): void {
 	for (const [name, value] of Object.entries(given)) {
 		const type = typeof SAMPLES[name];
-		if (type === "number") checkNumber(name, value, UNLIMITED.includes(name) ? undefined : MAX_DELAY);
+		if (COUNTS.includes(name)) checkCount(name, value);
+		else if (type === "number") checkNumber(name, value, UNLIMITED.includes(name) ? undefined : MAX_DELAY);
 		else if (name === "errorPolicy") check(name, value, value === "notify" || value === "close", '"notify" or "close"');
 		else if (type !== "undefined" && !(name === "pingMessage" && typeof value === "function")) {
 			check(name, value, value !== null && typeof value === type, `of type ${type}`);
+		}
+		const methods = value as Record<string, unknown>;
+		const isMethod = (key: string) => typeof methods[key] === "function";
+		for (const key of REQUIRED[name] ?? []) check(`${name}.${key}`, methods[key], isMethod(key), "a function");
+		for (const key of OPTIONAL[name] ?? []) {
+			check(`${name}.${key}`, methods[key], methods[key] === undefined || isMethod(key), "a function");
 		}
 	}
 }
@@ -151,6 +182,10 @@ export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out>
 	check("options", options, options !== null && typeof options === "object", "of type object");
 	const given = stripUndefined(options);
 	validate(given);
+	const { binaryType } = given;
+	if (binaryType !== undefined && !given.WebSocketImpl) {
+		check("binaryType", binaryType, binaryType === "blob" || binaryType === "arraybuffer", '"blob" or "arraybuffer"');
+	}
 	const givenBase = given.backoffBase ?? given.reconnectRetryTimeout;
 	const backoffBase = givenBase ?? DEFAULTS.backoffBase;
 	const backoffMax = given.backoffMax ?? Math.max(DEFAULTS.backoffMax, backoffBase);
@@ -179,6 +214,7 @@ export function resolveOptions<In, Out>(options: WebSocketClientOptions<In, Out>
 		WebSocketImpl: given.WebSocketImpl,
 		binaryType: given.binaryType,
 		clock: given.clock ?? systemClock,
+		logger: safeLogger(flat.logger),
 	};
 }
 

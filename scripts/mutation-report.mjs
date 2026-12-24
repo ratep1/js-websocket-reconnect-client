@@ -63,14 +63,22 @@ const code = (text) => {
 	return `\`${(short.length > 60 ? `${short.slice(0, 60)}…` : short).replaceAll("`", "'").replaceAll("|", "\\|") || " "}\``;
 };
 
+if (counts.detected + counts.undetected === 0) {
+	console.log("**Mutation score:** ❌ no mutant was tested; see the log of the `mutation` job\n");
+	process.exit();
+}
+
 const score = (100 * counts.detected) / (counts.detected + counts.undetected);
 const { break: minimum } = config.thresholds;
 // Rounded down, so a score just below the minimum does not read as the minimum.
 const shown = (Math.floor(score * 10) / 10).toFixed(1);
-const out = [`**Mutation score: ${shown} %** ${score < minimum ? "❌" : "✔"} (minimum ${minimum} %)`, ""];
+const out = [
+	`**Mutation score: ${shown} %** ${score < minimum ? "❌" : "✔"} (minimum ${minimum} %), whole project`,
+	"",
+];
 if (survivors.length > 0) {
 	out.push(
-		`<details><summary>${survivors.length} possible bugs on the changed lines that no test would notice</summary>`,
+		`<details><summary>${survivors.length} possible bugs on the changed lines of this PR that no test would notice</summary>`,
 		"",
 		"| Line | Code | Changed to | |",
 		"|---|---|---|---|",

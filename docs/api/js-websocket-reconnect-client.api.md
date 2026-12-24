@@ -49,7 +49,7 @@ export interface Clock {
     clearInterval(handle: TimerHandle): void;
     // (undocumented)
     clearTimeout(handle: TimerHandle): void;
-    // (undocumented)
+    monotonic?(): number;
     now(): number;
     // (undocumented)
     setInterval(callback: () => void, ms: number): TimerHandle;
@@ -164,7 +164,7 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
     // (undocumented)
     backoffMax: number;
     // (undocumented)
-    binaryType: BinaryType | undefined;
+    binaryType: string | undefined;
     // (undocumented)
     clock: Clock;
     // (undocumented)
@@ -177,8 +177,7 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
     heartbeatInterval: number;
     // (undocumented)
     heartbeatTimeout: number;
-    // (undocumented)
-    logger: Logger;
+    logger: Required<Logger>;
     // (undocumented)
     maxQueueSize: number;
     // (undocumented)
@@ -261,10 +260,7 @@ class WebSocketClient<In = unknown, Out = unknown> {
     static readonly constantBackoff: typeof constantBackoff;
     // (undocumented)
     static readonly exponentialBackoff: typeof exponentialBackoff;
-    // Warning: (ae-forgotten-export) The symbol "BINARY_TYPES" needs to be exported by the entry point index.d.ts
-    //
-    // (undocumented)
-    getBinaryType(): (typeof BINARY_TYPES)[keyof typeof BINARY_TYPES] | null;
+    getBinaryType(): string | null;
     // (undocumented)
     getBufferedAmount(): number | null;
     // Warning: (ae-forgotten-export) The symbol "STATES" needs to be exported by the entry point index.d.ts
@@ -343,7 +339,7 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
     backoffBase?: number;
     backoffJitter?: number;
     backoffMax?: number;
-    binaryType?: BinaryType;
+    binaryType?: BinaryType | (string & Record<never, never>);
     clock?: Clock;
     codec?: Codec<In, Out>;
     debug?: boolean;

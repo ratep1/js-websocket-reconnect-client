@@ -5,9 +5,4 @@ const STATES = {
 	3: "CLOSED",
 } as const;
 
-const BINARY_TYPES = {
-	blob: "blob",
-	arraybuffer: "arraybuffer",
-} as const;
-
-export { BINARY_TYPES, STATES };
+export { STATES };

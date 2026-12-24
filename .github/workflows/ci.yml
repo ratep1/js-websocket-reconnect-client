@@ -32,6 +32,8 @@ jobs:
         run: yarn check
       - name: Type check
         run: yarn typecheck
+      - name: Tests of the CI scripts
+        run: yarn test:scripts
       - name: Tests with coverage (fails below the thresholds in vitest.config.ts)
         run: yarn test:coverage
 
@@ -182,14 +184,10 @@ jobs:
         id: scope
         # The checkout is the PR merged into its base, and HEAD^1 is that base.
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
-            src package.json yarn.lock tsconfig.json vitest.config.ts stryker.config.mjs scripts/mutation-report.mjs \
-            .github/workflows/ci.yml .github/actions/setup
-          then
-            printf '**Mutation score:** not measured, no changes to the source or its tests\n\n' | tee mutation-report.md
-          else
-            echo run=true >> "$GITHUB_OUTPUT"
-          fi
+          node scripts/mutation-scope.mjs ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }} > scope.txt
+          cat scope.txt >> "$GITHUB_OUTPUT"
+          grep -qx run=true scope.txt ||
+            printf '**Mutation score:** not measured, no changes to the source or its tests\n\n' > mutation-report.md
       - uses: ./.github/actions/setup
         if: steps.scope.outputs.run == 'true'
       - name: Results of the base branch
@@ -198,9 +196,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: reports/stryker-incremental.json
-          # Changes to these files can affect every mutant, and Stryker does not notice them.
-          key: mutation-${{ hashFiles('yarn.lock', 'tsconfig.json', 'vitest.config.ts', 'stryker.config.mjs', 'src/index.ts', 'src/default.ts', 'src/test-setup.ts', 'src/__tests__/helpers/**') }}-${{ github.sha }}
-          restore-keys: mutation-${{ hashFiles('yarn.lock', 'tsconfig.json', 'vitest.config.ts', 'stryker.config.mjs', 'src/index.ts', 'src/default.ts', 'src/test-setup.ts', 'src/__tests__/helpers/**') }}-
+          # Without the commit: the latest results with the same shared files (see mutation-scope.mjs).
+          key: ${{ steps.scope.outputs.key }}-${{ github.sha }}
+          restore-keys: ${{ steps.scope.outputs.key }}-
           lookup-only: ${{ github.event_name == 'push' }}
       - name: Mutation tests (fails below the threshold in stryker.config.mjs)
         if: steps.scope.outputs.run == 'true'

@@ -1,4 +1,4 @@
-import { BINARY_TYPES, STATES } from "../constants.ts";
+import { STATES } from "../constants.ts";
 import { MockWebSocket } from "./helpers/MockWebSocket.ts";
 
 describe("Constants", () => {
@@ -19,17 +19,6 @@ describe("Constants", () => {
 
 		it("should have exactly 4 states", () => {
 			expect(Object.keys(STATES)).toHaveLength(4);
-		});
-	});
-
-	describe("BINARY_TYPES", () => {
-		it("should have correct binary type mappings", () => {
-			expect(BINARY_TYPES.blob).toBe("blob");
-			expect(BINARY_TYPES.arraybuffer).toBe("arraybuffer");
-		});
-
-		it("should have exactly 2 binary types", () => {
-			expect(Object.keys(BINARY_TYPES)).toHaveLength(2);
 		});
 	});
 });
