@@ -5,7 +5,16 @@
 	"license": "MIT",
 	"exports": "./src/index.ts",
 	"publish": {
-		"include": ["src/**/*.ts", "README.md", "LICENSE", "CHANGELOG.md"],
-		"exclude": ["src/**/__tests__", "src/test-setup.ts", "src/default.ts"]
+		"include": [
+			"src/**/*.ts",
+			"README.md",
+			"LICENSE",
+			"CHANGELOG.md"
+		],
+		"exclude": [
+			"src/**/__tests__",
+			"src/test-setup.ts",
+			"src/default.ts"
+		]
 	}
 }
