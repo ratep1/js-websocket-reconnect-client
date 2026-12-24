@@ -1,12 +1,29 @@
 // Mutation testing (`yarn test:mutation`): changes the source in small ways and reports changes no
 // test notices. Slow, so it runs weekly in CI and on demand, not on every PR.
+import { declareValuePlugin, PluginKind } from "@stryker-mutator/api/plugin";
+
+// `logger.warn?.(…)` calls: the wording of a log line is not behaviour worth a test.
+const isLogCall = ({ node }) => {
+	const callee = /^(Optional)?CallExpression$/.test(node.type) ? node.callee : undefined;
+	const target = callee?.object; // `logger` or `this.options.logger`
+	return (target?.property ?? target)?.name === "logger";
+};
+
+export const strykerPlugins = [
+	declareValuePlugin(PluginKind.Ignore, "log-calls", {
+		shouldIgnore: (path) => (isLogCall(path) ? "log output" : undefined),
+	}),
+];
+
 export default {
 	testRunner: "vitest",
+	plugins: ["@stryker-mutator/*", import.meta.filename],
+	ignorers: ["log-calls"],
 	mutate: ["src/**/*.ts", "!src/**/__tests__/**", "!src/test-setup.ts", "!src/index.ts", "!src/default.ts"],
 	reporters: ["clear-text", "progress", "html"],
 	htmlReporter: { fileName: "reports/mutation.html" },
 	clearTextReporter: { allowColor: false, reportTests: false, reportScoreTable: true },
-	thresholds: { high: 90, low: 75, break: 75 },
+	thresholds: { high: 90, low: 85, break: 85 },
 	tempDirName: "temp/stryker",
 	timeoutMS: 10_000,
 };

@@ -75,7 +75,7 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 	clock?: Clock;
 	/** Receives warnings, errors and (with `debug`) lifecycle logs. Default: `console`. */
 	logger?: Logger;
-	/** Log lifecycle events through `logger.debug`. Default: `false`. */
+	/** Log state changes through `logger.debug`. Default: `false`. */
 	debug?: boolean;
 }
 

@@ -3,11 +3,17 @@ export type Listener<P> = (payload: P) => void;
 /**
  * Minimal typed event emitter. A throwing listener is reported through `onListenerError`
  * and never breaks the emitter or the other listeners.
+ *
+ * Events emitted from inside a listener are delivered after the current one, so every listener
+ * sees all events in the order they happened.
  */
 export class TypedEmitter<Events extends object> {
 	private listeners = new Map<keyof Events, Set<Listener<never>>>();
 	/** `once()` registers a wrapper; this maps the caller's listener to it so `off()` can find it. */
 	private onceWrappers = new Map<keyof Events, Map<Listener<never>, Listener<never>>>();
+
+	private readonly pending: Array<() => void> = [];
+	private emitting = false;
 
 	constructor(private readonly onListenerError: (error: unknown, type: keyof Events) => void) {}
 
@@ -62,6 +68,17 @@ export class TypedEmitter<Events extends object> {
 	}
 
 	emit<K extends keyof Events>(type: K, payload: Events[K]): void {
+		this.pending.push(() => this.deliver(type, payload));
+		if (this.emitting) return;
+		this.emitting = true;
+		try {
+			for (let next = this.pending.shift(); next; next = this.pending.shift()) next();
+		} finally {
+			this.emitting = false;
+		}
+	}
+
+	private deliver<K extends keyof Events>(type: K, payload: Events[K]): void {
 		const set = this.listeners.get(type);
 		if (!set) return;
 		for (const listener of [...set]) {
