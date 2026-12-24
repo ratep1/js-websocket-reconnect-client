@@ -234,6 +234,7 @@ yarn install
 |---|---|
 | `yarn test` / `yarn test:watch` / `yarn test:coverage` | Run the Vitest suite |
 | `yarn test:browser` / `yarn test:runtime` / `yarn test:mutation` | Real browsers, Node.js/Bun/Deno, mutation testing |
+| `yarn test:scripts` | Test the scripts of the mutation job in CI |
 | `yarn typecheck` | Type-check library, tests and examples |
 | `yarn check` / `yarn check:fix` | Biome lint + format check / auto-fix |
 | `yarn format` | Format with Biome |

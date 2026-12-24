@@ -94,7 +94,11 @@ describe("option validation", () => {
 		expect(() => native("nodebuffer")).toThrow(invalid('binaryType must be "blob" or "arraybuffer", got "nodebuffer"'));
 		expect(native("blob").options.binaryType).toBe("blob");
 		expect(native("arraybuffer").options.binaryType).toBe("arraybuffer");
-		expect(create({ binaryType: "nodebuffer" }).options.binaryType).toBe("nodebuffer");
+		const client = create({ binaryType: "nodebuffer" });
+		expect(client.getBinaryType()).toBeNull();
+		client.connect().catch(() => {});
+		expect(MockWebSocket.last.binaryType).toBe("nodebuffer");
+		expect(client.getBinaryType()).toBe("nodebuffer");
 	});
 
 	it.each([Number.NaN, -1, "50"])("sendAsync() and shutdown() reject the timeout %j", async (timeout) => {

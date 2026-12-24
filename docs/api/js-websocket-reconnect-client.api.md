@@ -260,10 +260,7 @@ class WebSocketClient<In = unknown, Out = unknown> {
     static readonly constantBackoff: typeof constantBackoff;
     // (undocumented)
     static readonly exponentialBackoff: typeof exponentialBackoff;
-    // Warning: (ae-forgotten-export) The symbol "BINARY_TYPES" needs to be exported by the entry point index.d.ts
-    //
-    // (undocumented)
-    getBinaryType(): (typeof BINARY_TYPES)[keyof typeof BINARY_TYPES] | null;
+    getBinaryType(): string | null;
     // (undocumented)
     getBufferedAmount(): number | null;
     // Warning: (ae-forgotten-export) The symbol "STATES" needs to be exported by the entry point index.d.ts

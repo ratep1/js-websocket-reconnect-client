@@ -1,5 +1,5 @@
 import { Connection, type ConnectionEvents } from "./connection.ts";
-import { BINARY_TYPES, STATES } from "./constants.ts";
+import { STATES } from "./constants.ts";
 import { TypedEmitter } from "./emitter.ts";
 import { toError, WebSocketClientError } from "./errors.ts";
 import { Heartbeat } from "./heartbeat.ts";
@@ -176,9 +176,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		return socket ? (STATES[socket.readyState as keyof typeof STATES] ?? null) : null;
 	}
 
-	getBinaryType(): (typeof BINARY_TYPES)[keyof typeof BINARY_TYPES] | null {
-		const socket = this.webSocket;
-		return socket ? (BINARY_TYPES[socket.binaryType as keyof typeof BINARY_TYPES] ?? null) : null;
+	/** `"blob"` or `"arraybuffer"`, unless a custom `WebSocketImpl` supports more (`ws`: `"nodebuffer"`). */
+	getBinaryType(): string | null {
+		return this.webSocket?.binaryType ?? null;
 	}
 
 	getBufferedAmount(): number | null {
