@@ -314,7 +314,7 @@ class WebSocketClient<In = unknown, Out = unknown> {
     shutdown(timeout?: number): Promise<void>;
     // (undocumented)
     get state(): ConnectionState;
-    get url(): string;
+    readonly url: string;
     get webSocket(): WebSocket | undefined;
     // (undocumented)
     static readonly WebSocketClientError: typeof WebSocketClientError;

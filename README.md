@@ -90,7 +90,7 @@ connecting / open ──lost, but no more attempts / policy says no──▶ clo
 any ──a new socket cannot be created──▶ closed { reason: "fatal" }
 
 connecting / open ──close()──▶ closing ──▶ closed { reason: "client" }
-idle / waiting ──close()──▶ closed { reason: "client" }
+idle / waiting / connecting (URL function pending) ──close()──▶ closed { reason: "client" }
 ```
 
 Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. (While a [URL function](#a-new-url-for-every-attempt) is pending, `connecting` has no socket yet.) When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
@@ -103,6 +103,7 @@ What happens to pending work:
 |---|---|---|---|
 | connection lost, retry scheduled | kept, sent after the reconnect (each `sendAsync()` still has its timeout) | rejects with `CONNECT_FAILED` if it was still connecting | the real one, then `reconnecting` |
 | `close()` while connecting or open | dropped, `CLOSED_BY_CLIENT` | rejects with `CLOSED_BY_CLIENT` | the real one, once the socket has closed |
+| `close()` while a URL function is pending | dropped, `CLOSED_BY_CLIENT` | rejects with `CLOSED_BY_CLIENT` | synthetic, at once, with the code and reason given to `close()` |
 | `close()` during a retry delay | dropped, `CLOSED_BY_CLIENT` | – | none: it was already reported when the connection was lost |
 | `restart()` | kept | keeps waiting for the new socket | synthetic (1000, "Client restart") |
 | reconnecting stops (`exhausted`, `policy`, `fatal`) | dropped, rejected with `state.error` | rejects | the real one, then `reconnectfailed` if exhausted |
@@ -167,7 +168,7 @@ const client = new WebSocketClient(async () => {
 - If the function throws or rejects, the attempt has failed: `connect()` rejects with `CONNECT_FAILED`, listeners get a synthetic `close` (code 1006), and the next attempt follows after the backoff.
 - While the promise is pending, the state is `connecting`. There is no time limit, so give your request one.
 - After `close()` or `restart()` a result that arrives late is ignored. A result that is not a valid URL stops the client (`fatal`), as an invalid string does.
-- `client.url` is the latest result. The client never logs it.
+- `client.url` is the latest result. The client does not log it, but it does log the message of an error your function throws, so keep tokens out of that.
 
 ### Message validation
 

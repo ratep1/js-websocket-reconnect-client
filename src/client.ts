@@ -87,11 +87,12 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	static readonly jsonCodec = jsonCodec;
 	static readonly rawCodec = rawCodec;
 
+	/** The given URL. With a function: its latest result, or `""` before the first one. */
+	readonly url: string;
 	readonly protocols?: string | string[];
 	readonly options: ResolvedOptions<In, Out>;
 
 	private readonly urlProvider: UrlProvider | undefined;
-	private latestUrl = "";
 	private current: InternalState = { kind: "idle" };
 	private lastSocket: WebSocket | undefined;
 	private openWaiters: Waiter[] = [];
@@ -109,7 +110,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 
 	constructor(url: string | UrlProvider, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>) {
 		if (typeof url === "function") this.urlProvider = url;
-		else this.latestUrl = url;
+		this.url = typeof url === "function" ? "" : url;
 		// `null` and `""` are placeholders for "none" in plain JavaScript, as in 0.0.15.
 		if (protocols) this.protocols = protocols;
 		this.options = resolveOptions(options ?? {});
@@ -152,11 +153,6 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	}
 
 	// ── State ─────────────────────────────────────────────────────────────────
-
-	/** The given URL. With a function: its latest result, or `""` before the first one. */
-	get url(): string {
-		return this.latestUrl;
-	}
 
 	get state(): ConnectionState {
 		return toPublicState(this.current);
@@ -532,7 +528,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			if (this.urlProvider && typeof url !== "string") {
 				throw new TypeError(`The URL function must return a string, got ${url === null ? "null" : typeof url}`);
 			}
-			this.latestUrl = url;
+			(this as { url: string }).url = url; // read-only for users
 			// The public getters expose the socket as a DOM `WebSocket`; custom implementations are
 			// only required to provide `WebSocketLike`.
 			const socket = (this.protocols !== undefined ? new Impl(url, this.protocols) : new Impl(url)) as WebSocket;
@@ -548,7 +544,12 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (superseded || !connection || failure) connection?.dispose();
 		if (superseded) return;
 		if (!connection || failure) {
-			this.fail(failure as WebSocketClientError);
+			// Implementations put the URL in the message, and the result of a function may contain a token.
+			const secret = this.urlProvider && typeof url === "string";
+			this.fail(
+				failure as WebSocketClientError,
+				secret ? "The result of the URL function was refused, see `state.error`" : undefined,
+			);
 			// With a URL function the attempt was already reported as `connecting`.
 			if (before.kind === "resolving") {
 				this.emitter.emit("close", syntheticCloseEvent(1006, "The socket could not be created"));
@@ -684,9 +685,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		logDropped();
 	}
 
-	private fail(error: WebSocketClientError): void {
+	private fail(error: WebSocketClientError, logged = error.message): void {
 		this.stop("fatal", error);
-		this.options.logger.error("[WebSocketClient]", error.message);
+		this.options.logger.error("[WebSocketClient]", logged);
 	}
 
 	/**

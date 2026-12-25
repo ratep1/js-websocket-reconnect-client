@@ -343,13 +343,49 @@ describe("while the URL is pending", () => {
 	});
 });
 
-it("does not log the URL of a function, which may contain a token", async () => {
-	const debug = vi.fn();
-	const client = create(() => "ws://x/?token=secret", { debug: true, logger: { debug } });
+describe("a URL from a function may contain a token, so it", () => {
+	it("is not in the debug log", () => {
+		const debug = vi.fn();
+		const client = create(() => "ws://x/?token=secret", { debug: true, logger: { debug } });
+		client.connect();
+		client.close();
+		expect(debug).toHaveBeenCalledWith("[WebSocketClient url()] idle → connecting");
+		expect(JSON.stringify(debug.mock.calls)).not.toContain("secret");
+	});
+
+	it("is not logged when the socket refuses it, only in the error", async () => {
+		// Like `ws` and browsers, which quote the URL.
+		const Refusing = class {
+			constructor(url: string) {
+				throw new SyntaxError(`Invalid URL: ${url}`);
+			}
+		};
+		const options = { WebSocketImpl: Refusing as unknown as WebSocketConstructor };
+		const error = vi.fn();
+		const client = create(() => "x?token=secret", { ...options, logger: { error } });
+		await expect(client.connect()).rejects.toMatchObject({ message: "Invalid URL: x?token=secret" });
+		expect(error.mock.calls).toEqual([
+			["[WebSocketClient]", "The result of the URL function was refused, see `state.error`"],
+		]);
+
+		error.mockClear();
+		create("fixed", { ...options, logger: { error } }).connect();
+		expect(error.mock.calls).toEqual([["[WebSocketClient]", "Invalid URL: fixed"]]);
+
+		error.mockClear();
+		create(() => 5 as unknown as string, { ...options, logger: { error } }).connect();
+		expect(error.mock.calls).toEqual([["[WebSocketClient]", "The URL function must return a string, got number"]]);
+	});
+});
+
+it("keeps `url` an ordinary property, which plain JavaScript could assign before restart()", () => {
+	const client = create("ws://old");
+	expect(Object.keys(client)).toContain("url");
 	client.connect();
+	(client as { url: string }).url = "ws://new";
+	client.restart();
+	expect(MockWebSocket.last.url).toBe("ws://new");
 	client.close();
-	expect(debug).toHaveBeenCalledWith("[WebSocketClient url()] idle → connecting");
-	expect(JSON.stringify(debug.mock.calls)).not.toContain("secret");
 });
 
 it("does not call the function without a WebSocket implementation", async () => {
