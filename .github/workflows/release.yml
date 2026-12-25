@@ -90,7 +90,7 @@ jobs:
     if: ${{ !cancelled() && needs.pack.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
-      id-token: write # trusted publishing and provenance
+      id-token: write # npm trusted publishing (no token) and provenance
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -104,8 +104,6 @@ jobs:
         env:
           DIST_TAG: ${{ needs.pack.outputs.dist_tag }}
           DRY_RUN: ${{ inputs.dry_run }}
-          # Only used until the npm trusted publisher is set up (npm tries OIDC first). Then delete the secret.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           tarball=$(ls ./*.tgz)
           id=$(tar -xzOf "$tarball" package/package.json | node -p "const p = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")
