@@ -58,7 +58,7 @@ CommonJS returns the class itself: `const WebSocketClient = require("js-websocke
 
 ## 🤔 Is it for you?
 
-It fits when you want to know and control what the connection does: why it stopped, whether a message left, what an incoming message contains. If you want a drop-in replacement for `WebSocket`, or a URL that changes between attempts (for example with a fresh token), take [`partysocket`](https://www.npmjs.com/package/partysocket).
+It fits when you want to know and control what the connection does: why it stopped, whether a message left, what an incoming message contains. If you want a drop-in replacement for `WebSocket`, take [`partysocket`](https://www.npmjs.com/package/partysocket).
 
 | | This package | [`reconnecting-websocket`](https://www.npmjs.com/package/reconnecting-websocket) 4.4.0 | `partysocket/ws` 1.3.0 |
 |---|---|---|---|
@@ -71,9 +71,9 @@ It fits when you want to know and control what the connection does: why it stopp
 | Heartbeat | ✔ | – | – |
 | Typed messages, optional schema validation | ✔ | – | – |
 | Connection timeout | [with a few lines](docs/MIGRATING.md#connection-timeout) | ✔ | ✔ |
-| URL from a function | – | ✔ | ✔ |
+| URL from a function | ✔ | ✔ | ✔ |
 | React hook | – | – | ✔ (`partysocket/react`) |
-| Size (minified, brotli) | 6.2 kB | 2.7 kB | 2.4 kB |
+| Size (minified, brotli) | 6.4 kB | 2.7 kB | 2.4 kB |
 | Last release | 2026 | 2020 | 2026 |
 
 Compared in December 2026 from the published code of each package. Moving from one of them? See the [migration guide](docs/MIGRATING.md).
@@ -93,7 +93,7 @@ connecting / open ──close()──▶ closing ──▶ closed { reason: "cli
 idle / waiting ──close()──▶ closed { reason: "client" }
 ```
 
-Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
+Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. (While a [URL function](#a-new-url-for-every-attempt) is pending, `connecting` has no socket yet.) When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
 
 A `reconnectPolicy` or `backoff` that throws, or a `delay()` that returns neither `null` nor a number >= 0, also ends in `closed` with the reason `fatal`.
 
@@ -125,7 +125,7 @@ The pieces are small and replaceable:
 ## 🔧 Configuration
 
 ```text
-new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>)
+new WebSocketClient<In, Out>(url: string | (() => string | PromiseLike<string>), protocols?: string | string[], options?: WebSocketClientOptions<In, Out>)
 ```
 
 | Option | Default | Description |
@@ -148,6 +148,26 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `reconnectRetryTimeout` | – | **Deprecated** alias for `backoffBase`; `0` disables reconnecting. |
 
 Options are checked in the constructor, which throws a `WebSocketClientError` with the code `INVALID_OPTIONS` for a wrong type or range, for example `heartbeatInterval must be a number from 0 to 2147483647, got "5000"`. Convert values from environment variables first, but keep unset ones `undefined`: `Number(undefined)` is `NaN`, which is rejected. `exponentialBackoff()` and `constantBackoff()` check their arguments the same way. `undefined` means the default.
+
+### A new URL for every attempt
+
+Pass a function when the URL must not be reused, for example because it contains a token that expires. It is called before every attempt, also when reconnecting, and may be asynchronous:
+
+```typescript
+import { WebSocketClient } from "js-websocket-reconnect-client";
+
+const client = new WebSocketClient(async () => {
+	const response = await fetch("/api/socket-token", { signal: AbortSignal.timeout(5000) });
+	if (response.status === 401) client.close(); // signed out: do not try again
+	if (!response.ok) throw new Error(`No token: ${response.status}`);
+	return `wss://example.com/socket?token=${encodeURIComponent(await response.text())}`;
+});
+```
+
+- If the function throws or rejects, the attempt has failed: `connect()` rejects with `CONNECT_FAILED`, listeners get a synthetic `close` (code 1006), and the next attempt follows after the backoff.
+- While the promise is pending, the state is `connecting`. There is no time limit, so give your request one.
+- After `close()` or `restart()` a result that arrives late is ignored. A result that is not a valid URL stops the client (`fatal`), as an invalid string does.
+- `client.url` is the latest result. The client never logs it.
 
 ### Message validation
 
@@ -188,7 +208,7 @@ chat.on("messageerror", ({ error }) => console.warn(error.message, error.cause))
 | `open` | `Event` |
 | `message` | `{ data: In, event: MessageEvent }` |
 | `messageerror` | `{ error: WebSocketClientError, event: MessageEvent }`: the codec rejected an incoming message (code `DECODE`). The message is dropped and the connection stays open. Logged if nobody listens. |
-| `close` | `CloseEvent`. Synthetic when the socket is replaced before its own close event: `{ code: 1000, reason: "Client restart" }` for `restart()`, `{ code: 1006, reason: "Heartbeat timeout" }` for a heartbeat timeout, and the code and reason given to `close()` (default 1000) when `connect()` or `restart()` replaces a socket that is still closing. Synthetic events have no `target`. |
+| `close` | `CloseEvent`. Synthetic when the socket is replaced before its own close event: `{ code: 1000, reason: "Client restart" }` for `restart()`, `{ code: 1006, reason: "Heartbeat timeout" }` for a heartbeat timeout, and the code and reason given to `close()` (default 1000) when `connect()` or `restart()` replaces a socket that is still closing. With a URL function, also when an attempt ends before it has a socket: code 1006 if the function failed or its result cannot be used, or the code and reason given to `close()`. Synthetic events have no `target`. |
 | `error` | `Event` |
 | `statechange` | `{ prev: ConnectionState, next: ConnectionState }` |
 | `reconnecting` | `{ attempt, delay }`, emitted after `close` when a retry is scheduled |

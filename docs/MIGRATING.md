@@ -4,7 +4,7 @@ This guide covers [`reconnecting-websocket`](https://www.npmjs.com/package/recon
 
 ## Stay where you are if
 
-- **the URL or the protocols must change between attempts**, for example because the URL carries a token that expires. Both packages accept a function; here they are fixed when the client is created.
+- **the protocols must change between attempts.** `partysocket` accepts a function for them; here only the URL can be a function.
 - **another library expects a `WebSocket`-compatible object**, such as one that takes a `WebSocket` class as an option.
 - **every kilobyte counts.** This package is about 6 kB compressed, the others about 2.5 kB.
 
@@ -42,6 +42,8 @@ client.send({ type: "hello" }); // buffered until the connection opens
 5. **`close()` drops buffered messages**, and later ones until the next `connect()`. The others keep them for the next `reconnect()`.
 6. **There is no connection timeout.** The others give up on an attempt after 4 seconds. See [below](#connection-timeout).
 7. **`send()` returns `true` for a buffered message**, and `false` only when the message was dropped. In `partysocket`, `false` also means buffered.
+
+A URL function works as before: `new WebSocketClient(async () => …)` calls it for every attempt.
 
 ## Options
 

@@ -239,11 +239,14 @@ export type StandardSchemaResult<Output> = {
 export type TimerHandle = unknown;
 
 // @public
+export type UrlProvider = () => string | PromiseLike<string>;
+
+// @public
 export type WebSocketBinaryData = BufferSource | Blob;
 
 // @public
 class WebSocketClient<In = unknown, Out = unknown> {
-    constructor(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>);
+    constructor(url: string | UrlProvider, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>);
     // @deprecated (undocumented)
     addOnCloseHandler: (handler?: CloseHandler) => void;
     // @deprecated (undocumented)
@@ -311,8 +314,7 @@ class WebSocketClient<In = unknown, Out = unknown> {
     shutdown(timeout?: number): Promise<void>;
     // (undocumented)
     get state(): ConnectionState;
-    // (undocumented)
-    readonly url: string;
+    get url(): string;
     get webSocket(): WebSocket | undefined;
     // (undocumented)
     static readonly WebSocketClientError: typeof WebSocketClientError;

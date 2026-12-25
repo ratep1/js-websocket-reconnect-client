@@ -17,6 +17,8 @@ export type ConnectionState =
 /** Internal state: each state owns exactly the resources that exist in it. */
 export type InternalState =
 	| { kind: "idle" }
+	/** Waiting for the URL function, public as `connecting`. `alive` ends when the function fails. */
+	| { kind: "resolving"; attempt: number; alive: boolean }
 	| { kind: "connecting"; attempt: number; connection: Connection }
 	/** `attempt` and `openedAt` decide whether a later drop continues the backoff or starts over. */
 	| { kind: "open"; connection: Connection; attempt: number; openedAt: number }
@@ -29,14 +31,20 @@ export function connectionOf(state: InternalState): Connection | undefined {
 	return "connection" in state ? state.connection : undefined;
 }
 
+/** Whether an attempt or connection is in progress, so it will still report `open` or `close`. */
+export function isAlive(state: InternalState): boolean {
+	return state.kind === "resolving" ? state.alive : connectionOf(state)?.isAlive === true;
+}
+
 export function toPublicState(state: InternalState): ConnectionState {
 	switch (state.kind) {
 		case "idle":
 		case "open":
 		case "closing":
 			return { kind: state.kind };
+		case "resolving":
 		case "connecting":
-			return { kind: state.kind, attempt: state.attempt };
+			return { kind: "connecting", attempt: state.attempt };
 		case "waiting":
 			return { kind: state.kind, attempt: state.attempt, delay: state.delay, until: state.until };
 		case "closed":
