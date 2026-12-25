@@ -56,6 +56,28 @@ const client = new WebSocketClient("ws://localhost:8080", undefined, { WebSocket
 
 CommonJS returns the class itself: `const WebSocketClient = require("js-websocket-reconnect-client")`. The helpers are statics on it (`WebSocketClient.jsonCodec()`, `WebSocketClient.exponentialBackoff()`, `WebSocketClient.WebSocketClientError`). Types are available as `WebSocketClient.WebSocketClientOptions` and so on.
 
+## 🤔 Is it for you?
+
+It fits when you want to know and control what the connection does: why it stopped, whether a message left, what an incoming message contains. If you want a drop-in replacement for `WebSocket`, or a URL that changes between attempts (for example with a fresh token), take [`partysocket`](https://www.npmjs.com/package/partysocket).
+
+| | This package | [`reconnecting-websocket`](https://www.npmjs.com/package/reconnecting-websocket) 4.4.0 | `partysocket/ws` 1.3.0 |
+|---|---|---|---|
+| Same interface as `WebSocket` | – | ✔ | ✔ |
+| Reconnect delay | 1 s, doubling to 30 s, random part in every delay | random start of 1–5 s, × 1.3 up to 10 s | 3 s, × 1.3 up to 10 s, no random part |
+| Attempts by default | 10, then `reconnectfailed` | unlimited | unlimited |
+| Decide per close event whether to reconnect | ✔ | – | ✔ |
+| Buffering while offline | ✔ (100 messages by default) | ✔ (unlimited by default) | ✔ (unlimited by default) |
+| Promise for connecting and for sending | ✔ | – | – |
+| Heartbeat | ✔ | – | – |
+| Typed messages, optional schema validation | ✔ | – | – |
+| Connection timeout | [with a few lines](docs/MIGRATING.md#connection-timeout) | ✔ | ✔ |
+| URL from a function | – | ✔ | ✔ |
+| React hook | – | – | ✔ (`partysocket/react`) |
+| Size (minified, brotli) | 6.2 kB | 2.7 kB | 2.4 kB |
+| Last release | 2026 | 2020 | 2026 |
+
+Compared in December 2026 from the published code of each package. Moving from one of them? See the [migration guide](docs/MIGRATING.md).
+
 ## 🧭 How it works
 
 The client is an explicit state machine. `client.state` and the `statechange` event expose it:
