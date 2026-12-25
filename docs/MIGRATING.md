@@ -57,19 +57,23 @@ client.send({ type: "hello" }); // buffered until the connection opens
 | `connectionTimeout` | See [below](#connection-timeout) |
 | `startClosed` | Not needed: call `connect()` when you are ready |
 | `shouldReconnectOnClose` (`partysocket`) | `reconnectPolicy: (event, attempt) => boolean` |
-| `debug`, `debugLogger` (`partysocket`) | `debug`, `logger` |
+| `debug` | `debug` |
+| `debugLogger` (`partysocket`), a function | `logger`, an object: `{ debug: debugLogger, warn: …, error: … }`. It also receives warnings and errors |
 
-To keep the old delays (3 s, 3.9 s, 5.1 s … 10 s):
+`backoff` replaces `backoffBase`, `backoffMax`, `backoffJitter` **and `reconnectRetryMaxNumber`**: it decides itself when to give up, by returning `null`. For example, a factor of 1.3 with at most 20 attempts:
 
 ```typescript
 import { WebSocketClient } from "js-websocket-reconnect-client";
 
+const start = 1000 + Math.random() * 4000; // like reconnecting-websocket; partysocket always starts with 3000
 const client = new WebSocketClient("wss://example.com", undefined, {
-	backoff: { delay: (attempt) => Math.min(3000 * 1.3 ** (attempt - 1), 10000) },
+	backoff: {
+		delay: (attempt) => (attempt > 20 ? null : Math.min(start * 1.3 ** (attempt - 1), 10000)),
+	},
 });
 ```
 
-Such a delay is the same for every client. After a server restart they all come back at the same moment, so consider adding a random part.
+Without a random part, all clients come back at the same moment after a server restart.
 
 ## Methods and properties
 
