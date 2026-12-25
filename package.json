@@ -109,7 +109,11 @@
 		"realtime",
 		"reconnecting-websocket",
 		"backoff",
-		"heartbeat"
+		"heartbeat",
+		"auto-reconnect",
+		"websocket-client",
+		"nodejs",
+		"react-native"
 	],
 	"unpkg": "dist/index.umd.js",
 	"jsdelivr": "dist/index.umd.js",
