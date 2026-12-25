@@ -240,7 +240,10 @@ describe("a URL function that fails", () => {
 		};
 		const client = create(async () => "nonsense", { WebSocketImpl: Picky as unknown as WebSocketConstructor });
 		const events = record(client);
-		await expect(client.connect()).rejects.toMatchObject({ code: "INVALID_SOCKET", message: "bad url" });
+		await expect(client.connect()).rejects.toMatchObject({
+			code: "INVALID_SOCKET",
+			cause: { message: "bad url" },
+		});
 		expect(events).toEqual(["connecting", "closed", "close 1006 The socket could not be created"]);
 
 		// With a string there was no `connecting` either, so nothing to close.
@@ -353,7 +356,7 @@ describe("a URL from a function may contain a token, so it", () => {
 		expect(JSON.stringify(debug.mock.calls)).not.toContain("secret");
 	});
 
-	it("is not logged when the socket refuses it, only in the error", async () => {
+	it("is only in the cause of the error when the socket refuses it", async () => {
 		// Like `ws` and browsers, which quote the URL.
 		const Refusing = class {
 			constructor(url: string) {
@@ -361,20 +364,38 @@ describe("a URL from a function may contain a token, so it", () => {
 			}
 		};
 		const options = { WebSocketImpl: Refusing as unknown as WebSocketConstructor };
+		const log = vi.fn();
+		const logger = { debug: log, info: log, warn: log, error: log };
+		const client = create(() => "x?token=secret", { ...options, logger, debug: true });
+		client.send("queued"); // dropped with a log of its own
+		await expect(client.connect()).rejects.toMatchObject({
+			code: "INVALID_SOCKET",
+			message: "The socket could not be created, see `cause`",
+			cause: { message: "Invalid URL: x?token=secret" },
+		});
+		expect(client.send("late")).toBe(false);
+		const logged = log.mock.calls.map((call) => call.map(String).join(" "));
+		expect(logged).toContain("[WebSocketClient] The socket could not be created, see `cause`");
+		expect(logged).toContain(
+			"[WebSocketClient] 1 queued message(s) dropped: The socket could not be created, see `cause`",
+		);
+		expect(logged.join()).not.toContain("secret");
+	});
+
+	it("does not hide the reason when there is nothing to protect", () => {
 		const error = vi.fn();
-		const client = create(() => "x?token=secret", { ...options, logger: { error } });
-		await expect(client.connect()).rejects.toMatchObject({ message: "Invalid URL: x?token=secret" });
+		const Refusing = class {
+			constructor(url: string) {
+				throw new SyntaxError(`Invalid URL: ${url}`);
+			}
+		};
+		const options = { WebSocketImpl: Refusing as unknown as WebSocketConstructor, logger: { error } };
+		create("fixed", options).connect();
+		create(() => 5 as unknown as string, options).connect();
 		expect(error.mock.calls).toEqual([
-			["[WebSocketClient]", "The result of the URL function was refused, see `state.error`"],
+			["[WebSocketClient]", "Invalid URL: fixed"],
+			["[WebSocketClient]", "The URL function must return a string, got number"],
 		]);
-
-		error.mockClear();
-		create("fixed", { ...options, logger: { error } }).connect();
-		expect(error.mock.calls).toEqual([["[WebSocketClient]", "Invalid URL: fixed"]]);
-
-		error.mockClear();
-		create(() => 5 as unknown as string, { ...options, logger: { error } }).connect();
-		expect(error.mock.calls).toEqual([["[WebSocketClient]", "The URL function must return a string, got number"]]);
 	});
 });
 

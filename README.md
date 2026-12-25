@@ -167,8 +167,8 @@ const client = new WebSocketClient(async () => {
 
 - If the function throws or rejects, the attempt has failed: `connect()` rejects with `CONNECT_FAILED`, listeners get a synthetic `close` (code 1006), and the next attempt follows after the backoff.
 - While the promise is pending, the state is `connecting`. There is no time limit, so give your request one.
-- After `close()` or `restart()` a result that arrives late is ignored. A result that is not a valid URL stops the client (`fatal`), as an invalid string does.
-- `client.url` is the latest result. The client does not log it, but it does log the message of an error your function throws, so keep tokens out of that.
+- After `close()` or `restart()` a result that arrives late is ignored. A result that is not a valid URL stops the client (`fatal`), as an invalid string does. The reason is then in `state.error.cause`.
+- `client.url` is the latest result. It may contain a token, so the client keeps it out of its logs and error messages. It does log the message of an error your function throws.
 
 ### Message validation
 

@@ -537,19 +537,18 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			connection.attach();
 		} catch (error) {
 			// Invalid URL, protocols or `binaryType` will not fix themselves — no retry.
-			failure = new WebSocketClientError("INVALID_SOCKET", toError(error).message, { cause: error });
+			// Implementations quote the URL in their message. One from a function may contain a token, and
+			// our messages are logged, so then the details are only in `cause`.
+			const secret = this.urlProvider && typeof url === "string";
+			const message = secret ? "The socket could not be created, see `cause`" : toError(error).message;
+			failure = new WebSocketClientError("INVALID_SOCKET", message, { cause: error });
 		}
 		// The implementation called back into the client: what that call decided is newer.
 		const superseded = this.current !== before;
 		if (superseded || !connection || failure) connection?.dispose();
 		if (superseded) return;
 		if (!connection || failure) {
-			// Implementations put the URL in the message, and the result of a function may contain a token.
-			const secret = this.urlProvider && typeof url === "string";
-			this.fail(
-				failure as WebSocketClientError,
-				secret ? "The result of the URL function was refused, see `state.error`" : undefined,
-			);
+			this.fail(failure as WebSocketClientError);
 			// With a URL function the attempt was already reported as `connecting`.
 			if (before.kind === "resolving") {
 				this.emitter.emit("close", syntheticCloseEvent(1006, "The socket could not be created"));
@@ -685,9 +684,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		logDropped();
 	}
 
-	private fail(error: WebSocketClientError, logged = error.message): void {
+	private fail(error: WebSocketClientError): void {
 		this.stop("fatal", error);
-		this.options.logger.error("[WebSocketClient]", logged);
+		this.options.logger.error("[WebSocketClient]", error.message);
 	}
 
 	/**
