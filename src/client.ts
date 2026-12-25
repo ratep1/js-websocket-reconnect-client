@@ -495,28 +495,24 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			this.openConnection(Impl, this.url, attempt);
 			return;
 		}
-		// The state comes first: if the function calls connect(), that call joins this attempt.
 		const resolving: InternalState = { kind: "resolving", attempt, alive: true };
 		this.setState(resolving);
-		// After close(), restart() or a failure the result is not needed anymore.
-		const use = (url: string) => {
-			if (this.current === resolving) this.openConnection(Impl, url, attempt);
-		};
-		const fail = (error: unknown) => {
-			if (this.current !== resolving) return;
-			resolving.alive = false;
-			this.handleUrlFailure(error, attempt);
-		};
-		if (this.current !== resolving) return; // a `statechange` listener decided otherwise
-		let url: string | PromiseLike<string>;
-		try {
-			url = urlProvider();
-		} catch (error) {
-			fail(error);
-			return;
-		}
-		if (typeof (url as PromiseLike<string> | undefined)?.then === "function") Promise.resolve(url).then(use, fail);
-		else use(url as string);
+		// After close(), restart() or a failure this attempt is not needed anymore.
+		const isCurrent = () => this.current === resolving;
+		// Never right away: the attempt may start inside another operation (`restart()`, a `reconnectPolicy`
+		// that calls connect()), which first has to report the `close` of the attempt before.
+		Promise.resolve()
+			.then(() => (isCurrent() ? urlProvider() : ""))
+			.then(
+				(url) => {
+					if (isCurrent()) this.openConnection(Impl, url, attempt);
+				},
+				(error) => {
+					if (!isCurrent()) return;
+					resolving.alive = false;
+					this.handleUrlFailure(error, attempt);
+				},
+			);
 	}
 
 	private openConnection(Impl: WebSocketConstructor, url: string, attempt: number): void {

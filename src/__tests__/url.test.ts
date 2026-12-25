@@ -37,6 +37,8 @@ function manual() {
 	return { url, calls, settle };
 }
 
+/** The function is called, and its result used, once the current operation is done. */
+const flush = () => vi.advanceTimersByTimeAsync(0);
 const urls = () => MockWebSocket.instances.map((ws) => ws.url);
 
 beforeEach(() => {
@@ -57,7 +59,8 @@ describe("URL from a function", () => {
 		expect(client.url).toBe("");
 
 		const connected = client.connect();
-		expect(urls()).toEqual(["ws://x/?token=1"]); // a plain string needs no waiting
+		await flush();
+		expect(urls()).toEqual(["ws://x/?token=1"]);
 		MockWebSocket.last.simulateOpen();
 		await connected;
 		MockWebSocket.last.simulateClose();
@@ -66,6 +69,7 @@ describe("URL from a function", () => {
 		expect(urls()).toEqual(["ws://x/?token=1", "ws://x/?token=2"]);
 		expect(client.url).toBe("ws://x/?token=2");
 		client.restart();
+		await flush();
 		expect(MockWebSocket.last.url).toBe("ws://x/?token=3");
 		client.close();
 	});
@@ -100,6 +104,7 @@ describe("URL from a function", () => {
 		expect(client.webSocket).toBeUndefined();
 		expect(client.send("early")).toBe(true);
 
+		await flush();
 		await settle(0, "resolve", "ws://x/1");
 		expect(states).toEqual([{ kind: "connecting", attempt: 0 }]);
 		MockWebSocket.last.simulateOpen();
@@ -112,10 +117,12 @@ describe("URL from a function", () => {
 		const { url, settle } = manual();
 		const client = create(url);
 		client.connect().catch(() => {});
+		await flush();
 		await settle(0, "resolve", "ws://x");
 		MockWebSocket.last.simulateClose();
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(client.retryNumber).toBe(1);
+		await flush();
 		await settle(1, "resolve", "ws://x");
 		expect(client.state).toEqual({ kind: "connecting", attempt: 1 });
 		client.close();
@@ -212,7 +219,9 @@ describe("a URL function that fails", () => {
 		});
 		const events = record(client);
 		client.connect();
+		await flush();
 		await settle(0, "reject", error);
+		await flush();
 		expect(events).toEqual(expected);
 		expect(calls).toHaveLength(method === "close" ? 1 : 2);
 		client.close();
@@ -254,12 +263,97 @@ describe("a URL function that fails", () => {
 	});
 });
 
+describe("replacing a connection when the function fails at once", () => {
+	const flaky = () => {
+		let calls = 0;
+		return () => {
+			if (++calls > 1) throw new Error("no token");
+			return "ws://x";
+		};
+	};
+
+	it("restart() reports the old close before the failed attempt", async () => {
+		const client = create(flaky());
+		client.connect();
+		await flush();
+		MockWebSocket.last.simulateOpen();
+		const events = record(client);
+		client.restart();
+		await flush();
+		expect(events).toEqual([
+			"connecting",
+			"close 1000 Client restart",
+			"waiting",
+			"close 1006 The URL function failed",
+			"reconnecting 1",
+		]);
+		client.close();
+	});
+
+	it("so does connect() during close()", async () => {
+		const client = create(flaky());
+		client.connect();
+		await flush();
+		MockWebSocket.last.simulateOpen();
+		client.close(4000, "bye");
+		const events = record(client);
+		client.connect();
+		await flush();
+		expect(events).toEqual([
+			"connecting",
+			"close 4000 bye",
+			"waiting",
+			"close 1006 The URL function failed",
+			"reconnecting 1",
+		]);
+		client.close();
+	});
+
+	it("close() from the listener of the old close keeps the function from being called", async () => {
+		const url = vi.fn(() => "ws://x");
+		const client = create(url);
+		client.connect();
+		await flush();
+		MockWebSocket.last.simulateOpen();
+		client.once("close", () => client.close());
+		client.restart();
+		await flush();
+		expect(url).toHaveBeenCalledTimes(1);
+		expect(client.state).toEqual({ kind: "closed", reason: "client" });
+	});
+
+	it("connect() inside reconnectPolicy reports the lost connection first", async () => {
+		let reconnected = false;
+		const client = create(flaky(), {
+			reconnectPolicy: () => {
+				if (!reconnected) client.connect();
+				reconnected = true;
+				return true;
+			},
+		});
+		client.connect();
+		await flush();
+		const events = record(client);
+		MockWebSocket.last.simulateClose(1006, "lost");
+		await flush();
+		expect(events).toEqual([
+			"connecting",
+			"close 1006 lost",
+			"waiting",
+			"close 1006 The URL function failed",
+			"reconnecting 1",
+		]);
+		client.close();
+	});
+});
+
 describe("while the URL is pending", () => {
 	it("close() ends the attempt, and a late URL is ignored", async () => {
 		const { url, settle } = manual();
 		const client = create(url);
 		const events = record(client);
 		const connected = client.connect().catch((e) => e.code);
+		await flush();
 		client.close(4000, "bye");
 		expect(await connected).toBe("CLOSED_BY_CLIENT");
 		await settle(0, "resolve", "ws://late");
@@ -282,6 +376,7 @@ describe("while the URL is pending", () => {
 		const client = create(url, { logger: { warn } });
 		const events = record(client);
 		client.connect();
+		await flush();
 		client.close();
 		await settle(0, "reject", new Error("late"));
 		expect(events).toEqual(["connecting", "closed", "close 1000 "]);
@@ -300,7 +395,9 @@ describe("while the URL is pending", () => {
 		const client = create(url);
 		const events = record(client);
 		const connected = client.connect();
+		await flush();
 		client.restart();
+		await flush();
 		await settle(1, "resolve", "ws://second");
 		await settle(0, "resolve", "ws://first");
 		expect(urls()).toEqual(["ws://second"]);
@@ -314,6 +411,7 @@ describe("while the URL is pending", () => {
 		const { url, settle } = manual();
 		const client = create(url);
 		client.connect();
+		await flush();
 		await settle(0, "resolve", "ws://x");
 		const first = MockWebSocket.last;
 		first.simulateOpen();
@@ -324,33 +422,36 @@ describe("while the URL is pending", () => {
 		client.close();
 	});
 
-	it("close() from a `connecting` listener keeps the function from being called", () => {
+	it("close() from a `connecting` listener keeps the function from being called", async () => {
 		const url = vi.fn(() => "ws://x");
 		const client = create(url);
 		client.on("statechange", ({ next }) => {
 			if (next.kind === "connecting") client.close();
 		});
 		client.connect();
+		await flush();
 		expect(url).not.toHaveBeenCalled();
 		expect(client.state).toEqual({ kind: "closed", reason: "client" });
 	});
 
-	it("close() from the function itself wins", () => {
+	it("close() from the function itself wins", async () => {
 		const client = create(() => {
 			client.close();
 			return "ws://x";
 		});
 		client.connect();
+		await flush();
 		expect(MockWebSocket.instances).toHaveLength(0);
 		expect(client.state).toEqual({ kind: "closed", reason: "client" });
 	});
 });
 
 describe("a URL from a function may contain a token, so it", () => {
-	it("is not in the debug log", () => {
+	it("is not in the debug log", async () => {
 		const debug = vi.fn();
 		const client = create(() => "ws://x/?token=secret", { debug: true, logger: { debug } });
 		client.connect();
+		await flush();
 		client.close();
 		expect(debug).toHaveBeenCalledWith("[WebSocketClient url()] idle → connecting");
 		expect(JSON.stringify(debug.mock.calls)).not.toContain("secret");
@@ -382,7 +483,7 @@ describe("a URL from a function may contain a token, so it", () => {
 		expect(logged.join()).not.toContain("secret");
 	});
 
-	it("does not hide the reason when there is nothing to protect", () => {
+	it("does not hide the reason when there is nothing to protect", async () => {
 		const error = vi.fn();
 		const Refusing = class {
 			constructor(url: string) {
@@ -392,6 +493,7 @@ describe("a URL from a function may contain a token, so it", () => {
 		const options = { WebSocketImpl: Refusing as unknown as WebSocketConstructor, logger: { error } };
 		create("fixed", options).connect();
 		create(() => 5 as unknown as string, options).connect();
+		await flush();
 		expect(error.mock.calls).toEqual([
 			["[WebSocketClient]", "Invalid URL: fixed"],
 			["[WebSocketClient]", "The URL function must return a string, got number"],

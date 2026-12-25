@@ -177,6 +177,13 @@ describe("client under random sequences of events", () => {
 					client.on("close", () => {
 						closes++;
 					});
+					// In order: earlier attempts have reported their `close` before a later one reports anything.
+					client.on("open", () => {
+						if (closes !== attempts - 1) violations.push(`"open" with ${closes} closes, ${attempts} attempts`);
+					});
+					client.on("reconnecting", () => {
+						if (closes !== attempts) violations.push(`"reconnecting" with ${closes} closes, ${attempts} attempts`);
+					});
 
 					// Registered last, after the listeners that change the state.
 					let seen = client.state;
