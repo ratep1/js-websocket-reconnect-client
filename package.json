@@ -1,6 +1,6 @@
 {
 	"name": "js-websocket-reconnect-client",
-	"version": "0.0.15",
+	"version": "0.1.0",
 	"description": "Lightweight, dependency-free TypeScript WebSocket client with automatic reconnect, exponential backoff, message buffering and heartbeat",
 	"repository": {
 		"type": "git",
