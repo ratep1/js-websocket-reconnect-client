@@ -1,4 +1,4 @@
-import { Connection, type ConnectionEvents } from "./connection.ts";
+import { Connection, type ConnectionEvents, type WebSocketConstructor } from "./connection.ts";
 import { STATES } from "./constants.ts";
 import { TypedEmitter } from "./emitter.ts";
 import { toError, WebSocketClientError } from "./errors.ts";
@@ -6,7 +6,7 @@ import { Heartbeat } from "./heartbeat.ts";
 import { HandlerSlot } from "./legacy.ts";
 import { type ResolvedOptions, resolveOptions, type WebSocketClientOptions } from "./options.ts";
 import { OutgoingQueue } from "./queue.ts";
-import { type ConnectionState, connectionOf, type InternalState, toPublicState } from "./state.ts";
+import { type ConnectionState, connectionOf, type InternalState, isAlive, toPublicState } from "./state.ts";
 import { constantBackoff, exponentialBackoff } from "./strategies/backoff.ts";
 import { jsonCodec, type OutgoingPayload, rawCodec, snapshotPayload } from "./strategies/codec.ts";
 import { checkNumber, MAX_DELAY } from "./validate.ts";
@@ -16,6 +16,12 @@ export type EventHandler = (event: Event) => void;
 export type MessageHandler = (message: any, event: MessageEvent) => void;
 export type CloseHandler = (event: CloseEvent) => void;
 export type ErrorHandler = (event: Event) => void;
+
+/**
+ * Called before every attempt, so each one can get a different URL (for example with a fresh token).
+ * If it throws or rejects, the attempt has failed and the next one follows after the backoff.
+ */
+export type UrlProvider = () => string | PromiseLike<string>;
 
 export interface ClientEvents<In = unknown> {
 	open: Event;
@@ -81,10 +87,12 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	static readonly jsonCodec = jsonCodec;
 	static readonly rawCodec = rawCodec;
 
+	/** The given URL. With a function: its latest result, or `""` before the first one. */
 	readonly url: string;
 	readonly protocols?: string | string[];
 	readonly options: ResolvedOptions<In, Out>;
 
+	private readonly urlProvider: UrlProvider | undefined;
 	private current: InternalState = { kind: "idle" };
 	private lastSocket: WebSocket | undefined;
 	private openWaiters: Waiter[] = [];
@@ -100,8 +108,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		close: (connection, event) => this.handleClose(connection, event),
 	};
 
-	constructor(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>) {
-		this.url = url;
+	constructor(url: string | UrlProvider, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>) {
+		if (typeof url === "function") this.urlProvider = url;
+		this.url = typeof url === "function" ? "" : url;
 		// `null` and `""` are placeholders for "none" in plain JavaScript, as in 0.0.15.
 		if (protocols) this.protocols = protocols;
 		this.options = resolveOptions(options ?? {});
@@ -112,9 +121,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		);
 		// As the first listener, so the log has the order of the events.
 		if (debug) {
-			this.on("statechange", ({ prev, next }) =>
-				logger.debug(`[WebSocketClient ${this.url}] ${prev.kind} → ${next.kind}`),
-			);
+			// The result of a function is likely to contain a token.
+			const name = this.urlProvider ? "url()" : this.url;
+			this.on("statechange", ({ prev, next }) => logger.debug(`[WebSocketClient ${name}] ${prev.kind} → ${next.kind}`));
 		}
 		this.queue = new OutgoingQueue(maxQueueSize, clock);
 		this.heartbeat = new Heartbeat(
@@ -162,7 +171,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	 * open and once closed. To detect giving up, use `on("reconnectfailed")` or `state.reason`.
 	 */
 	get retryNumber(): number {
-		return this.current.kind === "connecting" || this.current.kind === "waiting" ? this.current.attempt : 0;
+		const { state } = this;
+		return state.kind === "connecting" || state.kind === "waiting" ? state.attempt : 0;
 	}
 
 	isConnected(): boolean {
@@ -170,7 +180,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	}
 
 	isConnecting(): boolean {
-		return this.current.kind === "connecting";
+		return this.state.kind === "connecting";
 	}
 
 	getQueueSize(): number {
@@ -215,7 +225,7 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	connect(options: ConnectOptions = {}): Promise<void> {
 		const { current } = this;
 		// The connection was just lost and `reconnectPolicy` or `backoff` is running: it counts as disconnected.
-		const alive = connectionOf(current)?.isAlive;
+		const alive = isAlive(current);
 		if (current.kind === "open" && alive) return Promise.resolve();
 		const opened = this.waitForOpen(options.signal);
 		if (current.kind === "closing") this.replaceConnection();
@@ -462,12 +472,13 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		// Entry action, before listeners run: a listener that leaves `open` stops it again.
 		if (next.kind === "open" && prev.kind !== "open") this.heartbeat.start();
 
+		// Both are public as `connecting`, which was reported when the URL function was called.
+		if (prev.kind === "resolving" && next.kind === "connecting") return;
 		this.emitter.emit("statechange", { prev: toPublicState(prev), next: toPublicState(next) });
 	}
 
 	private startAttempt(attempt: number): void {
-		const { WebSocketImpl, binaryType } = this.options;
-		const before = this.current;
+		const { WebSocketImpl } = this.options;
 		const Impl = WebSocketImpl ?? (typeof WebSocket !== "undefined" ? WebSocket : undefined);
 		if (!Impl) {
 			this.fail(
@@ -479,20 +490,54 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			return;
 		}
 
+		const { urlProvider } = this;
+		if (!urlProvider) {
+			this.openConnection(Impl, this.url, attempt);
+			return;
+		}
+		const resolving: InternalState = { kind: "resolving", attempt, alive: true };
+		this.setState(resolving);
+		// After close(), restart() or a failure this attempt is not needed anymore.
+		const isCurrent = () => this.current === resolving;
+		// Never right away: the attempt may start inside another operation (`restart()`, a `reconnectPolicy`
+		// that calls connect()), which first has to report the `close` of the attempt before.
+		Promise.resolve()
+			.then(() => (isCurrent() ? urlProvider() : ""))
+			.then(
+				(url) => {
+					if (isCurrent()) this.openConnection(Impl, url, attempt);
+				},
+				(error) => {
+					if (!isCurrent()) return;
+					resolving.alive = false;
+					this.handleUrlFailure(error, attempt);
+				},
+			);
+	}
+
+	private openConnection(Impl: WebSocketConstructor, url: string, attempt: number): void {
+		const { binaryType } = this.options;
+		const before = this.current;
 		let connection: Connection | undefined;
 		let failure: WebSocketClientError | undefined;
 		try {
+			if (this.urlProvider && typeof url !== "string") {
+				throw new TypeError(`The URL function must return a string, got ${url === null ? "null" : typeof url}`);
+			}
+			(this as { url: string }).url = url; // read-only for users
 			// The public getters expose the socket as a DOM `WebSocket`; custom implementations are
 			// only required to provide `WebSocketLike`.
-			const socket = (
-				this.protocols !== undefined ? new Impl(this.url, this.protocols) : new Impl(this.url)
-			) as WebSocket;
+			const socket = (this.protocols !== undefined ? new Impl(url, this.protocols) : new Impl(url)) as WebSocket;
 			connection = new Connection(socket, this.connectionEvents);
 			if (binaryType) socket.binaryType = binaryType as BinaryType;
 			connection.attach();
 		} catch (error) {
 			// Invalid URL, protocols or `binaryType` will not fix themselves — no retry.
-			failure = new WebSocketClientError("INVALID_SOCKET", toError(error).message, { cause: error });
+			// Implementations quote the URL in their message. One from a function may contain a token, and
+			// our messages are logged, so then the details are only in `cause`.
+			const secret = this.urlProvider && typeof url === "string";
+			const message = secret ? "The socket could not be created, see `cause`" : toError(error).message;
+			failure = new WebSocketClientError("INVALID_SOCKET", message, { cause: error });
 		}
 		// The implementation called back into the client: what that call decided is newer.
 		const superseded = this.current !== before;
@@ -500,6 +545,10 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (superseded) return;
 		if (!connection || failure) {
 			this.fail(failure as WebSocketClientError);
+			// With a URL function the attempt was already reported as `connecting`.
+			if (before.kind === "resolving") {
+				this.emitter.emit("close", syntheticCloseEvent(1006, "The socket could not be created"));
+			}
 			return;
 		}
 		this.lastSocket = connection.socket;
@@ -512,10 +561,10 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 	 */
 	private replaceConnection(event?: CloseEvent): void {
 		const state = this.current;
-		const hadSocket = connectionOf(state)?.isAlive === true;
+		const wasAlive = isAlive(state);
 		const closeEvent = state.kind === "closing" ? syntheticCloseEvent(state.code ?? 1000, state.reason ?? "") : event;
 		this.startAttempt(0);
-		if (hadSocket && closeEvent) this.emitter.emit("close", closeEvent);
+		if (wasAlive && closeEvent) this.emitter.emit("close", closeEvent);
 	}
 
 	private closeGracefully(code?: number, reason?: string): void {
@@ -532,6 +581,10 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				this.closeConnection(connection, code, reason);
 		} else if (state.kind !== "closed" || state.reason !== "client") {
 			this.setState({ kind: "closed", reason: "client" });
+			// Still waiting for the URL function: there is no socket that could report it.
+			if (isAlive(state)) {
+				this.emitter.emit("close", syntheticCloseEvent(code ?? 1000, reason ?? ""));
+			}
 		}
 		logDropped();
 	}
@@ -541,6 +594,17 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		if (!connection.close(code, reason)) {
 			this.handleClose(connection, syntheticCloseEvent(1006, "The socket could not be closed"));
 		}
+	}
+
+	/** The URL function threw or rejected: a failed attempt like any other, as the next call may work. */
+	private handleUrlFailure(cause: unknown, attempt: number): void {
+		const error = new WebSocketClientError("CONNECT_FAILED", `The URL function failed: ${toError(cause).message}`, {
+			cause,
+		});
+		this.settleOpenWaiters(error);
+		this.handleDisconnect(syntheticCloseEvent(1006, "The URL function failed"), attempt);
+		// Last, so a logger that calls the client is not overruled.
+		this.options.logger.warn("[WebSocketClient]", error.message);
 	}
 
 	/** After losing a connection, which is no longer alive: wait and retry, or stop. */

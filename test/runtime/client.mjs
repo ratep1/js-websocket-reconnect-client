@@ -34,6 +34,13 @@ await client.shutdown(2000);
 assert((await last).code !== 1006, "shutdown did not close cleanly");
 assert(client.state.kind === "closed" && client.state.reason === "client", "wrong final state");
 
+const dynamic = new WebSocketClient(async () => url);
+message = next(dynamic, "message");
+dynamic.send({ n: 3 });
+await dynamic.connect();
+assert((await message).data.n === 3, "message did not round-trip with a URL function");
+await dynamic.shutdown(2000);
+
 const failing = new WebSocketClient("ws://127.0.0.1:1", undefined, { shouldReconnect: false, logger: {} });
 const error = await failing.connect().catch((e) => e);
 assert(error.code === "CONNECT_FAILED", `expected CONNECT_FAILED, got ${error}`);
