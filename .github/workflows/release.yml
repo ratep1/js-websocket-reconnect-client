@@ -107,10 +107,20 @@ jobs:
         run: |
           tarball=$(ls ./*.tgz)
           id=$(tar -xzOf "$tarball" package/package.json | node -p "const p = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")
+          # Asked without credentials. Only a 404 means "not published": any other error must stop the job.
+          status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${id%@*}/${id##*@}")
+          if [ "$status" != "200" ] && [ "$status" != "404" ]; then
+            echo "::error::npm answered $status when asked for $id"
+            exit 1
+          fi
           if [ "$DRY_RUN" = "true" ]; then
             tar -tzf "$tarball"
-            echo "Dry run: would publish $id with the dist-tag $DIST_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
-          elif [ -n "$(npm view "$id" version 2>/dev/null)" ]; then
+            if [ "$status" = "200" ]; then
+              echo "Dry run: $id is already on npm" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Dry run: would publish $id with the dist-tag $DIST_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "$status" = "200" ]; then
             echo "$id is already on npm" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             npm publish "$tarball" --tag "$DIST_TAG" --provenance --access public
