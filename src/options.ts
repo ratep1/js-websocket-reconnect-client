@@ -63,6 +63,11 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
 	/** Shorthand: `false` selects `rawCodec()`. Ignored when `codec` is set. Default: `true`. */
 	parsedMessage?: boolean;
 
+	/**
+	 * An attempt that is not open after this many ms has failed, and the next one follows after the
+	 * backoff. Includes the time a URL function takes. `0` = no limit of our own. Default: `0`.
+	 */
+	connectTimeout?: number;
 	/** Messages buffered while not connected. `0` disables buffering. Default: `100`. */
 	maxQueueSize?: number;
 	/** Send `pingMessage` every this many ms. `0` disables pings. Default: `0`. */
@@ -105,6 +110,7 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
 	resetBackoffAfter: number;
 	reconnectRetryTimeout: number;
 	parsedMessage: boolean;
+	connectTimeout: number;
 	maxQueueSize: number;
 	heartbeatInterval: number;
 	heartbeatTimeout: number;
@@ -127,6 +133,7 @@ const DEFAULTS = {
 	resetBackoffAfter: 5000,
 	reconnectRetryTimeout: 1000,
 	parsedMessage: true,
+	connectTimeout: 0,
 	maxQueueSize: 100,
 	heartbeatInterval: 0,
 	heartbeatTimeout: 0,

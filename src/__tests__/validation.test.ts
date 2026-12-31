@@ -31,7 +31,14 @@ beforeEach(() => {
 });
 
 describe("option validation", () => {
-	const delays = ["backoffBase", "backoffJitter", "reconnectRetryTimeout", "heartbeatInterval", "heartbeatTimeout"];
+	const delays = [
+		"backoffBase",
+		"backoffJitter",
+		"reconnectRetryTimeout",
+		"heartbeatInterval",
+		"heartbeatTimeout",
+		"connectTimeout",
+	];
 	const limits = ["backoffMax", "reconnectRetryMaxNumber", "resetBackoffAfter", "maxQueueSize"];
 
 	it.each([...delays, ...limits])("%s rejects anything but a number >= 0", (name) => {

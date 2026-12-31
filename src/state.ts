@@ -18,8 +18,9 @@ export type ConnectionState =
 export type InternalState =
 	| { kind: "idle" }
 	/** Waiting for the URL function, public as `connecting`. `alive` ends when the function fails. */
-	| { kind: "resolving"; attempt: number; alive: boolean }
-	| { kind: "connecting"; attempt: number; connection: Connection }
+	| { kind: "resolving"; attempt: number; alive: boolean; timer: TimerHandle | undefined }
+	/** `timer` is the `connectTimeout`, if there is one. It is taken over from `resolving`. */
+	| { kind: "connecting"; attempt: number; connection: Connection; timer: TimerHandle | undefined }
 	/** `attempt` and `openedAt` decide whether a later drop continues the backoff or starts over. */
 	| { kind: "open"; connection: Connection; attempt: number; openedAt: number }
 	| { kind: "waiting"; attempt: number; delay: number; until: number; timer: TimerHandle }

@@ -1,3 +1,4 @@
+import type { TimerHandle } from "./clock.ts";
 import { Connection, type ConnectionEvents, type WebSocketConstructor } from "./connection.ts";
 import { STATES } from "./constants.ts";
 import { TypedEmitter } from "./emitter.ts";
@@ -459,7 +460,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		const prev = this.current;
 		this.current = next;
 
-		if (prev.kind === "waiting" && (next.kind !== "waiting" || next.timer !== prev.timer)) {
+		// `connecting` takes over the timer of `resolving`.
+		if ("timer" in prev && prev.timer !== undefined && !("timer" in next && next.timer === prev.timer)) {
 			this.options.clock.clearTimeout(prev.timer);
 		}
 		const prevConnection = connectionOf(prev);
@@ -495,9 +497,9 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			this.openConnection(Impl, this.url, attempt);
 			return;
 		}
-		const resolving: InternalState = { kind: "resolving", attempt, alive: true };
+		const resolving: InternalState = { kind: "resolving", attempt, alive: true, timer: this.startConnectTimer() };
 		this.setState(resolving);
-		// After close(), restart() or a failure this attempt is not needed anymore.
+		// After close(), restart(), a timeout or a failure this attempt is not needed anymore.
 		const isCurrent = () => this.current === resolving;
 		// Never right away: the attempt may start inside another operation (`restart()`, a `reconnectPolicy`
 		// that calls connect()), which first has to report the `close` of the attempt before.
@@ -509,8 +511,8 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 				},
 				(error) => {
 					if (!isCurrent()) return;
-					resolving.alive = false;
-					this.handleUrlFailure(error, attempt);
+					const message = `The URL function failed: ${toError(error).message}`;
+					this.failAttempt(resolving, "The URL function failed", message, { cause: error });
 				},
 			);
 	}
@@ -552,7 +554,19 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 			return;
 		}
 		this.lastSocket = connection.socket;
-		this.setState({ kind: "connecting", attempt, connection });
+		const timer = before.kind === "resolving" ? before.timer : this.startConnectTimer();
+		this.setState({ kind: "connecting", attempt, connection, timer });
+	}
+
+	private startConnectTimer(): TimerHandle | undefined {
+		const { clock, connectTimeout } = this.options;
+		if (connectTimeout <= 0) return undefined;
+		const timer = clock.setTimeout(() => {
+			const state = this.current;
+			if ((state.kind !== "resolving" && state.kind !== "connecting") || state.timer !== timer) return;
+			this.failAttempt(state, "Connect timeout", `Connect timeout: not open after ${connectTimeout} ms`);
+		}, connectTimeout);
+		return timer;
 	}
 
 	/**
@@ -596,15 +610,22 @@ export class WebSocketClient<In = unknown, Out = unknown> {
 		}
 	}
 
-	/** The URL function threw or rejected: a failed attempt like any other, as the next call may work. */
-	private handleUrlFailure(cause: unknown, attempt: number): void {
-		const error = new WebSocketClientError("CONNECT_FAILED", `The URL function failed: ${toError(cause).message}`, {
-			cause,
-		});
-		this.settleOpenWaiters(error);
-		this.handleDisconnect(syntheticCloseEvent(1006, "The URL function failed"), attempt);
+	/**
+	 * The URL function failed or the attempt took too long. No socket event will report it, but it is
+	 * a failed attempt like any other, as the next one may work.
+	 */
+	private failAttempt(
+		state: Extract<InternalState, { kind: "resolving" | "connecting" }>,
+		closeReason: string,
+		message: string,
+		options?: { cause: unknown },
+	): void {
+		if (state.kind === "resolving") state.alive = false;
+		else state.connection.dispose();
+		this.settleOpenWaiters(new WebSocketClientError("CONNECT_FAILED", message, options));
+		this.handleDisconnect(syntheticCloseEvent(1006, closeReason), state.attempt);
 		// Last, so a logger that calls the client is not overruled.
-		this.options.logger.warn("[WebSocketClient]", error.message);
+		this.options.logger.warn("[WebSocketClient]", message);
 	}
 
 	/** After losing a connection, which is no longer alive: wait and retry, or stop. */
