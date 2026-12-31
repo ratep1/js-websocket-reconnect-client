@@ -7,6 +7,7 @@ import WebSocketClient, {
 	jsonCodec,
 	type WebSocketClient as Named,
 	schemaCodec,
+	type UrlProvider,
 	WebSocketClientError,
 	type WebSocketClientErrorCode,
 	type WebSocketClientOptions,
@@ -83,6 +84,14 @@ void options;
 // @ts-expect-error unknown option
 const typo: WebSocketClientOptions = { maxQueSize: 1 };
 void typo;
+
+// The URL can come from a function.
+new WebSocketClient(() => "ws://x");
+const url: UrlProvider = async () => "ws://x";
+expectType<Equal<WebSocketClient["url"], string>>();
+new WebSocketClient<In, Out>(url, undefined, { codec: jsonCodec<In, Out>() });
+// @ts-expect-error not a string
+new WebSocketClient(async () => 1);
 
 // Values beyond the DOM type, for implementations that support them (`ws`).
 ({ binaryType: "nodebuffer" }) satisfies WebSocketClientOptions;

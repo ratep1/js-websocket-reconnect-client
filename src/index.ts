@@ -8,6 +8,7 @@ export type {
 	EventHandler,
 	MessageHandler,
 	SendAsyncOptions,
+	UrlProvider,
 } from "./client.ts";
 export type { Clock, TimerHandle } from "./clock.ts";
 export type { WebSocketConstructor, WebSocketLike } from "./connection.ts";

@@ -170,6 +170,8 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
     // (undocumented)
     codec: Codec<In, Out>;
     // (undocumented)
+    connectTimeout: number;
+    // (undocumented)
     debug: boolean;
     // (undocumented)
     errorPolicy: "notify" | "close";
@@ -239,11 +241,14 @@ export type StandardSchemaResult<Output> = {
 export type TimerHandle = unknown;
 
 // @public
+export type UrlProvider = () => string | PromiseLike<string>;
+
+// @public
 export type WebSocketBinaryData = BufferSource | Blob;
 
 // @public
 class WebSocketClient<In = unknown, Out = unknown> {
-    constructor(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>);
+    constructor(url: string | UrlProvider, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>);
     // @deprecated (undocumented)
     addOnCloseHandler: (handler?: CloseHandler) => void;
     // @deprecated (undocumented)
@@ -311,7 +316,6 @@ class WebSocketClient<In = unknown, Out = unknown> {
     shutdown(timeout?: number): Promise<void>;
     // (undocumented)
     get state(): ConnectionState;
-    // (undocumented)
     readonly url: string;
     get webSocket(): WebSocket | undefined;
     // (undocumented)
@@ -342,6 +346,7 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
     binaryType?: BinaryType | (string & Record<never, never>);
     clock?: Clock;
     codec?: Codec<In, Out>;
+    connectTimeout?: number;
     debug?: boolean;
     errorPolicy?: "notify" | "close";
     heartbeatInterval?: number;

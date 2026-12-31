@@ -4,7 +4,7 @@
 [![CI/CD](https://github.com/ratep1/js-websocket-reconnect-client/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ratep1/js-websocket-reconnect-client/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/ratep1/js-websocket-reconnect-client/branch/main/graph/badge.svg)](https://codecov.io/gh/ratep1/js-websocket-reconnect-client)
 
-A small (~6 kB compressed), dependency-free TypeScript wrapper around the standard `WebSocket` that keeps the connection alive.
+A small (~6.5 kB compressed), dependency-free TypeScript wrapper around the standard `WebSocket` that keeps the connection alive.
 
 ## ✨ Features
 
@@ -56,6 +56,28 @@ const client = new WebSocketClient("ws://localhost:8080", undefined, { WebSocket
 
 CommonJS returns the class itself: `const WebSocketClient = require("js-websocket-reconnect-client")`. The helpers are statics on it (`WebSocketClient.jsonCodec()`, `WebSocketClient.exponentialBackoff()`, `WebSocketClient.WebSocketClientError`). Types are available as `WebSocketClient.WebSocketClientOptions` and so on.
 
+## 🤔 Is it for you?
+
+It fits when you want to know and control what the connection does: why it stopped, whether a message left, what an incoming message contains. If you want a drop-in replacement for `WebSocket`, take [`partysocket`](https://www.npmjs.com/package/partysocket).
+
+| | This package | [`reconnecting-websocket`](https://www.npmjs.com/package/reconnecting-websocket) 4.4.0 | `partysocket/ws` 1.3.0 |
+|---|---|---|---|
+| Same interface as `WebSocket` | – | ✔ | ✔ |
+| Reconnect delay | 1 s, doubling to 30 s, random part in every delay | random start of 1–5 s, × 1.3 up to 10 s | 3 s, × 1.3 up to 10 s, no random part |
+| Attempts by default | 10, then `reconnectfailed` | unlimited | unlimited |
+| Decide per close event whether to reconnect | ✔ | – | ✔ |
+| Buffering while offline | ✔ (100 messages by default) | ✔ (unlimited by default) | ✔ (unlimited by default) |
+| Promise for connecting and for sending | ✔ | – | – |
+| Heartbeat | ✔ | – | – |
+| Typed messages, optional schema validation | ✔ | – | – |
+| Connection timeout | ✔ (`connectTimeout`, off by default) | ✔ (4 s) | ✔ (4 s) |
+| URL from a function | ✔ | ✔ | ✔ |
+| React hook | – | – | ✔ (`partysocket/react`) |
+| Size (minified, brotli) | 6.5 kB | 2.7 kB | 2.4 kB |
+| Last release | 2026 | 2020 | 2026 |
+
+Compared in December 2026 from the published code of each package. Moving from one of them? See the [migration guide](docs/MIGRATING.md).
+
 ## 🧭 How it works
 
 The client is an explicit state machine. `client.state` and the `statechange` event expose it:
@@ -63,15 +85,15 @@ The client is an explicit state machine. `client.state` and the `statechange` ev
 ```
 idle / waiting / closing / closed ──connect()──▶ connecting ──opened──▶ open
 any ──restart()──▶ connecting
-connecting / open ──connection lost, heartbeat timeout──▶ waiting (backoff) ──timer──▶ connecting
+connecting / open ──connection lost, timeout──▶ waiting (backoff) ──timer──▶ connecting
 connecting / open ──lost, but no more attempts / policy says no──▶ closed { reason: "exhausted" | "policy" }
 any ──a new socket cannot be created──▶ closed { reason: "fatal" }
 
 connecting / open ──close()──▶ closing ──▶ closed { reason: "client" }
-idle / waiting ──close()──▶ closed { reason: "client" }
+idle / waiting / connecting (URL function pending) ──close()──▶ closed { reason: "client" }
 ```
 
-Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting`. When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
+Each state owns exactly the resources that exist in it: a socket in `connecting`, `open` and `closing`, a timer in `waiting` and, with `connectTimeout`, in `connecting`. (While a [URL function](#a-new-url-for-every-attempt) is pending, `connecting` has no socket yet.) When the state is left, they are released. This makes leaked timers and events from replaced sockets impossible by construction.
 
 A `reconnectPolicy` or `backoff` that throws, or a `delay()` that returns neither `null` nor a number >= 0, also ends in `closed` with the reason `fatal`.
 
@@ -80,7 +102,9 @@ What happens to pending work:
 | While | Buffered messages and `sendAsync()` | `connect()` promise | `close` event |
 |---|---|---|---|
 | connection lost, retry scheduled | kept, sent after the reconnect (each `sendAsync()` still has its timeout) | rejects with `CONNECT_FAILED` if it was still connecting | the real one, then `reconnecting` |
+| `connectTimeout` runs out | kept, as above | rejects with `CONNECT_FAILED` | synthetic (1006, "Connect timeout"), then `reconnecting` |
 | `close()` while connecting or open | dropped, `CLOSED_BY_CLIENT` | rejects with `CLOSED_BY_CLIENT` | the real one, once the socket has closed |
+| `close()` while a URL function is pending | dropped, `CLOSED_BY_CLIENT` | rejects with `CLOSED_BY_CLIENT` | synthetic, at once, with the code and reason given to `close()` |
 | `close()` during a retry delay | dropped, `CLOSED_BY_CLIENT` | – | none: it was already reported when the connection was lost |
 | `restart()` | kept | keeps waiting for the new socket | synthetic (1000, "Client restart") |
 | reconnecting stops (`exhausted`, `policy`, `fatal`) | dropped, rejected with `state.error` | rejects | the real one, then `reconnectfailed` if exhausted |
@@ -103,7 +127,7 @@ The pieces are small and replaceable:
 ## 🔧 Configuration
 
 ```text
-new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options?: WebSocketClientOptions<In, Out>)
+new WebSocketClient<In, Out>(url: string | (() => string | PromiseLike<string>), protocols?: string | string[], options?: WebSocketClientOptions<In, Out>)
 ```
 
 | Option | Default | Description |
@@ -115,6 +139,7 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `backoffBase` / `backoffMax` / `backoffJitter` / `reconnectRetryMaxNumber` | `1000` / `30000` / `300` / `10` | Shorthands for the default `exponentialBackoff`. The jitter is added after `backoffMax`, so the longest delay is `backoffMax + backoffJitter`. A `backoffBase` above 30000 raises the default `backoffMax` to the same value. `0` attempts means unlimited. Ignored when `backoff` is set. |
 | `parsedMessage` | `true` | Shorthand: `false` selects `rawCodec()`. |
 | `maxQueueSize` | `100` | Messages buffered while disconnected; `0` disables buffering (sending while connected still works). |
+| `connectTimeout` | `0` | An attempt that is not open after this many ms has failed, and the next one follows after the backoff. Includes the time a [URL function](#a-new-url-for-every-attempt) takes. `0`: no limit, except the one the browser or `WebSocketImpl` has. |
 | `resetBackoffAfter` | `5000` | ms a connection must stay open before the attempt counter resets. A quick accept-then-drop keeps backing off. `0` resets on every open. |
 | `heartbeatInterval` / `heartbeatTimeout` | `0` / `0` | Send `pingMessage` every `heartbeatInterval` ms; reconnect when nothing was received for `heartbeatTimeout` ms. Independent of each other. |
 | `pingMessage` | – | `string` or `() => string` sent every `heartbeatInterval` ms. |
@@ -126,6 +151,26 @@ new WebSocketClient<In, Out>(url: string, protocols?: string | string[], options
 | `reconnectRetryTimeout` | – | **Deprecated** alias for `backoffBase`; `0` disables reconnecting. |
 
 Options are checked in the constructor, which throws a `WebSocketClientError` with the code `INVALID_OPTIONS` for a wrong type or range, for example `heartbeatInterval must be a number from 0 to 2147483647, got "5000"`. Convert values from environment variables first, but keep unset ones `undefined`: `Number(undefined)` is `NaN`, which is rejected. `exponentialBackoff()` and `constantBackoff()` check their arguments the same way. `undefined` means the default.
+
+### A new URL for every attempt
+
+Pass a function when the URL must not be reused, for example because it contains a token that expires. It is called before every attempt, also when reconnecting, and may be asynchronous:
+
+```typescript
+import { WebSocketClient } from "js-websocket-reconnect-client";
+
+const client = new WebSocketClient(async () => {
+	const response = await fetch("/api/socket-token", { signal: AbortSignal.timeout(5000) });
+	if (response.status === 401) client.close(); // signed out: do not try again
+	if (!response.ok) throw new Error(`No token: ${response.status}`);
+	return `wss://example.com/socket?token=${encodeURIComponent(await response.text())}`;
+});
+```
+
+- If the function throws or rejects, the attempt has failed: `connect()` rejects with `CONNECT_FAILED`, listeners get a synthetic `close` (code 1006), and the next attempt follows after the backoff.
+- While the promise is pending, the state is `connecting`. It may take as long as it wants unless you set `connectTimeout`. That ends the attempt but not your request, so give the request a limit too.
+- After `close()` or `restart()` a result that arrives late is ignored. A result that is not a valid URL stops the client (`fatal`), as an invalid string does. The reason is then in `state.error.cause`.
+- `client.url` is the latest result. It may contain a token, so the client keeps it out of its logs and error messages. It does log the message of an error your function throws.
 
 ### Message validation
 
@@ -152,7 +197,7 @@ chat.on("messageerror", ({ error }) => console.warn(error.message, error.cause))
 
 - **"Sent" is not "delivered".** `send()` and `sendAsync()` report that the message was handed to the socket. What was in transit when a connection drops is lost, and is not sent again. If every message matters, have the server acknowledge message ids, repeat unacknowledged ones, and ignore duplicates.
 - **The queue counts messages, not bytes.** It keeps a copy of binary data, and on open everything is written at once. In a local test on Node.js, 100 messages of 1 MB took about 100 MB while queued and blocked the event loop for about 0.1 s; 10,000 messages of 1 kB blocked it for about 30 ms (`scripts/bench-queue.mjs`). With large messages, lower `maxQueueSize`, and check `getBufferedAmount()` before sending more on an open connection.
-- **There is no timeout for connecting.** Browsers and `ws` have their own, but a custom implementation may hang, and the heartbeat only starts once the connection is open. The `signal` of `connect()` stops the waiting, not the attempt. To limit every attempt, start a timer when `statechange` reports `connecting`, clear it on the next `statechange`, and call `restart()` when it fires.
+- **Connecting has no time limit by default.** Browsers have limits of their own, which differ and can be minutes. `ws` has none unless you configure it, and the heartbeat only starts once the connection is open. Set `connectTimeout` to limit every attempt. The `signal` of `connect()` stops the waiting, not the attempt.
 - **The heartbeat checks the connection, not your protocol.** Any incoming data counts, including a message the codec rejects. If a pong must be valid or match its ping, check that in your own `message` listener and call `restart()`.
 - **Incoming data is untrusted.** Use `schemaCodec()` (see above), and limit the message size on the server or proxy: the client cannot refuse a large message before it has arrived.
 - **Logs can contain data.** With the default `console` logger, errors include exception messages and, when nobody listens to `messageerror`, the schema's issues. If messages are sensitive, pass a `logger` that redacts, and handle `messageerror`.
@@ -166,7 +211,7 @@ chat.on("messageerror", ({ error }) => console.warn(error.message, error.cause))
 | `open` | `Event` |
 | `message` | `{ data: In, event: MessageEvent }` |
 | `messageerror` | `{ error: WebSocketClientError, event: MessageEvent }`: the codec rejected an incoming message (code `DECODE`). The message is dropped and the connection stays open. Logged if nobody listens. |
-| `close` | `CloseEvent`. Synthetic when the socket is replaced before its own close event: `{ code: 1000, reason: "Client restart" }` for `restart()`, `{ code: 1006, reason: "Heartbeat timeout" }` for a heartbeat timeout, and the code and reason given to `close()` (default 1000) when `connect()` or `restart()` replaces a socket that is still closing. Synthetic events have no `target`. |
+| `close` | `CloseEvent`. Synthetic when the socket is replaced before its own close event: `{ code: 1000, reason: "Client restart" }` for `restart()`, `{ code: 1006, reason: "Heartbeat timeout" }` for a heartbeat timeout, `{ code: 1006, reason: "Connect timeout" }` when `connectTimeout` runs out, and the code and reason given to `close()` (default 1000) when `connect()` or `restart()` replaces a socket that is still closing. With a URL function, also when an attempt ends before it has a socket: code 1006 if the function failed or its result cannot be used, or the code and reason given to `close()`. Synthetic events have no `target`. |
 | `error` | `Event` |
 | `statechange` | `{ prev: ConnectionState, next: ConnectionState }` |
 | `reconnecting` | `{ attempt, delay }`, emitted after `close` when a retry is scheduled |

@@ -35,6 +35,7 @@ const step = fc.oneof(
 				"encode",
 				"write",
 				"log",
+				"url",
 			),
 			call: clientCall,
 		}),
@@ -55,6 +56,11 @@ describe("client under random sequences of events", () => {
 					closesAtOnce: fc.boolean(),
 					/** Every n-th write leaves the socket CLOSING, which then ignores messages silently. */
 					failingWrite: fc.constantFrom(0, 1, 3),
+					url: fc.constantFrom("string", "function", "promise", "slow promise"),
+					/** Every n-th call of the URL function fails. */
+					failingUrl: fc.constantFrom(0, 2, 3),
+					/** 10 ends before the slow URL function does, 50 after it. */
+					connectTimeout: fc.constantFrom(0, 10, 50),
 				}),
 				async (steps, config) => {
 					MockWebSocket.reset();
@@ -85,7 +91,25 @@ describe("client under random sequences of events", () => {
 					};
 					const log = () => react("log");
 					const backoff = exponentialBackoff({ base: 10, max: 80, jitter: 0, maxAttempts: config.maxAttempts });
-					const client = new WebSocketClient<unknown, { id: number }>("ws://property.test", undefined, {
+					let urlCalls = 0;
+					let { failingUrl } = config;
+					let urlDelay = 20;
+					const getUrl = () => {
+						const n = ++urlCalls;
+						react("url");
+						if (failingUrl && n % failingUrl === 0) throw new Error("no token");
+						return `ws://property.test/${n}`;
+					};
+					const url = {
+						string: "ws://property.test",
+						function: getUrl,
+						promise: async () => getUrl(),
+						"slow promise": async () => {
+							await new Promise((resolve) => setTimeout(resolve, urlDelay));
+							return getUrl();
+						},
+					}[config.url];
+					const client = new WebSocketClient<unknown, { id: number }>(url, undefined, {
 						WebSocketImpl: LoggedSocket,
 						logger: { debug: log, warn: log, error: log },
 						debug: true,
@@ -109,6 +133,7 @@ describe("client under random sequences of events", () => {
 							decode: (data) => data,
 						},
 						resetBackoffAfter: config.resetBackoffAfter,
+						connectTimeout: config.connectTimeout,
 						...(config.heartbeat ? { heartbeatInterval: 30, heartbeatTimeout: 100, pingMessage: "ping" } : {}),
 					});
 
@@ -147,6 +172,26 @@ describe("client under random sequences of events", () => {
 						client.on(type, () => react(type));
 					}
 
+					// Every attempt ends in exactly one `close`.
+					let attempts = 0;
+					let attemptStarted = 0;
+					let closes = 0;
+					client.on("statechange", ({ next }) => {
+						if (next.kind !== "connecting") return;
+						attempts++;
+						attemptStarted = Date.now();
+					});
+					client.on("close", () => {
+						closes++;
+					});
+					// In order: earlier attempts have reported their `close` before a later one reports anything.
+					client.on("open", () => {
+						if (closes !== attempts - 1) violations.push(`"open" with ${closes} closes, ${attempts} attempts`);
+					});
+					client.on("reconnecting", () => {
+						if (closes !== attempts) violations.push(`"reconnecting" with ${closes} closes, ${attempts} attempts`);
+					});
+
 					// Registered last, after the listeners that change the state.
 					let seen = client.state;
 					client.on("statechange", ({ prev, next }) => {
@@ -161,9 +206,19 @@ describe("client under random sequences of events", () => {
 						expect(live.length, "more than one live socket").toBeLessThanOrEqual(1);
 						const { kind } = client.state;
 						if (live.length === 1) expect(["connecting", "open"]).toContain(kind);
-						if (kind === "connecting") expect(live).toEqual([client.webSocket]);
+						if (kind === "connecting" && (config.url === "string" || live.length)) {
+							expect(live).toEqual([client.webSocket]);
+						}
+						if (kind === "connecting" && config.connectTimeout) {
+							expect(Date.now() - attemptStarted, "attempt over its limit").toBeLessThan(config.connectTimeout);
+						}
+						const running = ["connecting", "open", "closing"].includes(kind) ? 1 : 0;
+						expect(closes, "one close per attempt").toBe(attempts - running);
 						if (kind === "closed" || kind === "closing") expect(client.getQueueSize()).toBe(0);
-						if (kind === "closed") expect(vi.getTimerCount(), "timer left after closed").toBe(0);
+						// The timer of the slow URL function is not the client's.
+						if (kind === "closed" && config.url !== "slow promise") {
+							expect(vi.getTimerCount(), "timer left after closed").toBe(0);
+						}
 						expect(client.isConnected()).toBe(kind === "open");
 						expect(
 							wire.every((id, i) => i === 0 || id > (wire[i - 1] as number)),
@@ -193,14 +248,18 @@ describe("client under random sequences of events", () => {
 					// Recovery: whatever happened, the client can connect again and delivers what it accepted.
 					reactions.length = 0;
 					failingWrite = 0;
+					failingUrl = 0;
+					urlDelay = 0;
 					for (let i = 0; i < 20 && client.state.kind !== "open"; i++) {
 						track(client.connect());
-						const ws = MockWebSocket.last;
-						if (ws.readyState === MockWebSocket.CONNECTING) ws.simulateOpen();
+						await vi.advanceTimersByTimeAsync(5); // less than any `connectTimeout`
+						const ws = MockWebSocket.instances.at(-1); // none while the first URL is pending
+						if (ws?.readyState === MockWebSocket.CONNECTING) ws.simulateOpen();
 					}
 					if (MockWebSocket.last.readyState === MockWebSocket.CLOSING) {
 						MockWebSocket.last.simulateClose();
 						client.restart();
+						await vi.advanceTimersByTimeAsync(5);
 						MockWebSocket.last.simulateOpen();
 					}
 					expect(client.state.kind).toBe("open");
