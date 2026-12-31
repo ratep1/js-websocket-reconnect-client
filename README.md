@@ -4,7 +4,7 @@
 [![CI/CD](https://github.com/ratep1/js-websocket-reconnect-client/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ratep1/js-websocket-reconnect-client/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/ratep1/js-websocket-reconnect-client/branch/main/graph/badge.svg)](https://codecov.io/gh/ratep1/js-websocket-reconnect-client)
 
-A small (~6 kB compressed), dependency-free TypeScript wrapper around the standard `WebSocket` that keeps the connection alive.
+A small (~6.5 kB compressed), dependency-free TypeScript wrapper around the standard `WebSocket` that keeps the connection alive.
 
 ## ✨ Features
 

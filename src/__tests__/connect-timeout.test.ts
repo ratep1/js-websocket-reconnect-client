@@ -192,6 +192,16 @@ describe("connectTimeout", () => {
 		MockWebSocket.last.simulateOpen();
 		expect(clock.clearTimeout).toHaveBeenCalledExactlyOnceWith(handle);
 		client.close();
+
+		// Without a limit there is no timer to set, and none to clear.
+		clock.setTimeout.mockClear();
+		clock.clearTimeout.mockClear();
+		const unlimited = create({ clock, connectTimeout: 0 });
+		unlimited.connect();
+		MockWebSocket.last.simulateOpen();
+		expect(clock.setTimeout).not.toHaveBeenCalled();
+		expect(clock.clearTimeout).not.toHaveBeenCalled();
+		unlimited.close();
 	});
 
 	it("ignores a timer that fires although it was cleared", () => {
