@@ -1,6 +1,6 @@
 // Real `ws` sockets against a local server: covers what the mock cannot (EventEmitter error
 // semantics, the package's own types).
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import WebSocket, { WebSocketServer } from "ws";
 import WebSocketClient, { type WebSocketConstructor } from "../index.ts";
 
@@ -57,6 +57,36 @@ describe("with the ws package", () => {
 		expect(seen).toEqual(["/?token=1", "/?token=2"]);
 		expect(client.getUrl()).toBe(`${url}/?token=2`);
 		await client.shutdown(1000);
+	});
+
+	it("connectTimeout gives up on a server that never answers the handshake", async () => {
+		// Accepts the TCP connection and then stays silent.
+		const sockets = new Set<Socket>();
+		const silent = createServer((socket) => sockets.add(socket.on("error", () => {})));
+		await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+		const uncaught: unknown[] = [];
+		const onUncaught = (error: unknown) => uncaught.push(error);
+		process.on("uncaughtException", onUncaught);
+		try {
+			const urls = [`ws://127.0.0.1:${(silent.address() as AddressInfo).port}`, url];
+			const client = new WebSocketClient(() => urls.shift() as string, undefined, {
+				WebSocketImpl: wsImpl,
+				logger: silentLogger,
+				connectTimeout: 200,
+				backoffBase: 10,
+				backoffJitter: 0,
+			});
+			const opened = new Promise((resolve) => client.once("open", resolve));
+			await expect(client.connect()).rejects.toMatchObject({ code: "CONNECT_FAILED" });
+			await opened;
+			expect(client.getUrl()).toBe(`${url}/`);
+			expect(uncaught).toEqual([]);
+			await client.shutdown(1000);
+		} finally {
+			process.off("uncaughtException", onUncaught);
+			for (const socket of sockets) socket.destroy();
+			await new Promise((resolve) => silent.close(resolve));
+		}
 	});
 
 	it("does not crash when a still-connecting socket is replaced (restart before the handshake)", async () => {

@@ -170,6 +170,8 @@ export interface ResolvedOptions<In = unknown, Out = unknown> {
     // (undocumented)
     codec: Codec<In, Out>;
     // (undocumented)
+    connectTimeout: number;
+    // (undocumented)
     debug: boolean;
     // (undocumented)
     errorPolicy: "notify" | "close";
@@ -344,6 +346,7 @@ export interface WebSocketClientOptions<In = unknown, Out = unknown> {
     binaryType?: BinaryType | (string & Record<never, never>);
     clock?: Clock;
     codec?: Codec<In, Out>;
+    connectTimeout?: number;
     debug?: boolean;
     errorPolicy?: "notify" | "close";
     heartbeatInterval?: number;

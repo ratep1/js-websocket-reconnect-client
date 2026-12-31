@@ -59,6 +59,8 @@ describe("client under random sequences of events", () => {
 					url: fc.constantFrom("string", "function", "promise", "slow promise"),
 					/** Every n-th call of the URL function fails. */
 					failingUrl: fc.constantFrom(0, 2, 3),
+					/** 10 ends before the slow URL function does, 50 after it. */
+					connectTimeout: fc.constantFrom(0, 10, 50),
 				}),
 				async (steps, config) => {
 					MockWebSocket.reset();
@@ -91,6 +93,7 @@ describe("client under random sequences of events", () => {
 					const backoff = exponentialBackoff({ base: 10, max: 80, jitter: 0, maxAttempts: config.maxAttempts });
 					let urlCalls = 0;
 					let { failingUrl } = config;
+					let urlDelay = 20;
 					const getUrl = () => {
 						const n = ++urlCalls;
 						react("url");
@@ -102,7 +105,7 @@ describe("client under random sequences of events", () => {
 						function: getUrl,
 						promise: async () => getUrl(),
 						"slow promise": async () => {
-							await new Promise((resolve) => setTimeout(resolve, 20));
+							await new Promise((resolve) => setTimeout(resolve, urlDelay));
 							return getUrl();
 						},
 					}[config.url];
@@ -130,6 +133,7 @@ describe("client under random sequences of events", () => {
 							decode: (data) => data,
 						},
 						resetBackoffAfter: config.resetBackoffAfter,
+						connectTimeout: config.connectTimeout,
 						...(config.heartbeat ? { heartbeatInterval: 30, heartbeatTimeout: 100, pingMessage: "ping" } : {}),
 					});
 
@@ -170,9 +174,12 @@ describe("client under random sequences of events", () => {
 
 					// Every attempt ends in exactly one `close`.
 					let attempts = 0;
+					let attemptStarted = 0;
 					let closes = 0;
 					client.on("statechange", ({ next }) => {
-						if (next.kind === "connecting") attempts++;
+						if (next.kind !== "connecting") return;
+						attempts++;
+						attemptStarted = Date.now();
 					});
 					client.on("close", () => {
 						closes++;
@@ -201,6 +208,9 @@ describe("client under random sequences of events", () => {
 						if (live.length === 1) expect(["connecting", "open"]).toContain(kind);
 						if (kind === "connecting" && (config.url === "string" || live.length)) {
 							expect(live).toEqual([client.webSocket]);
+						}
+						if (kind === "connecting" && config.connectTimeout) {
+							expect(Date.now() - attemptStarted, "attempt over its limit").toBeLessThan(config.connectTimeout);
 						}
 						const running = ["connecting", "open", "closing"].includes(kind) ? 1 : 0;
 						expect(closes, "one close per attempt").toBe(attempts - running);
@@ -239,16 +249,17 @@ describe("client under random sequences of events", () => {
 					reactions.length = 0;
 					failingWrite = 0;
 					failingUrl = 0;
+					urlDelay = 0;
 					for (let i = 0; i < 20 && client.state.kind !== "open"; i++) {
 						track(client.connect());
-						await vi.advanceTimersByTimeAsync(20);
-						const ws = MockWebSocket.last;
-						if (ws.readyState === MockWebSocket.CONNECTING) ws.simulateOpen();
+						await vi.advanceTimersByTimeAsync(5); // less than any `connectTimeout`
+						const ws = MockWebSocket.instances.at(-1); // none while the first URL is pending
+						if (ws?.readyState === MockWebSocket.CONNECTING) ws.simulateOpen();
 					}
 					if (MockWebSocket.last.readyState === MockWebSocket.CLOSING) {
 						MockWebSocket.last.simulateClose();
 						client.restart();
-						await vi.advanceTimersByTimeAsync(20);
+						await vi.advanceTimersByTimeAsync(5);
 						MockWebSocket.last.simulateOpen();
 					}
 					expect(client.state.kind).toBe("open");

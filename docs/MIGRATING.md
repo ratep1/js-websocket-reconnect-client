@@ -6,7 +6,7 @@ This guide covers [`reconnecting-websocket`](https://www.npmjs.com/package/recon
 
 - **the protocols must change between attempts.** `partysocket` accepts a function for them; here only the URL can be a function.
 - **another library expects a `WebSocket`-compatible object**, such as one that takes a `WebSocket` class as an option.
-- **every kilobyte counts.** This package is about 6 kB compressed, the others about 2.5 kB.
+- **every kilobyte counts.** This package is about 6.5 kB compressed, the others about 2.5 kB.
 
 ## Before and after
 
@@ -27,6 +27,7 @@ const client = new WebSocketClient("wss://example.com", undefined, {
 	backoffMax: 20000,
 	reconnectRetryMaxNumber: 0, // never give up, like before
 	maxQueueSize: Number.POSITIVE_INFINITY, // no limit, like before
+	connectTimeout: 4000, // like before
 });
 client.on("message", ({ data }) => console.log(data)); // already parsed
 client.connect().catch(() => {}); // a failed first attempt is retried anyway
@@ -40,7 +41,7 @@ client.send({ type: "hello" }); // buffered until the connection opens
 3. **The queue holds 100 messages.** The others have no limit. When it is full, `send()` returns `false`.
 4. **Incoming text is parsed as JSON**, and objects you send are encoded. Strings are sent as they are. To get the raw data, pass `codec: rawCodec()`.
 5. **`close()` drops buffered messages**, and later ones until the next `connect()`. The others keep them for the next `reconnect()`.
-6. **There is no connection timeout.** The others give up on an attempt after 4 seconds. See [below](#connection-timeout).
+6. **There is no connection timeout by default.** The others give up on an attempt after 4 seconds. Set `connectTimeout: 4000` for the same. Here the limit includes the time your URL function takes.
 7. **`send()` returns `true` for a buffered message**, and `false` only when the message was dropped. In `partysocket`, `false` also means buffered.
 
 A URL function works as before: `new WebSocketClient(async () => …)` calls it for every attempt.
@@ -56,7 +57,7 @@ A URL function works as before: `new WebSocketClient(async () => …)` calls it 
 | `minUptime` | `resetBackoffAfter` |
 | `maxRetries` | `reconnectRetryMaxNumber`. `0` means **no limit** here; to never retry, use `shouldReconnect: false` |
 | `maxEnqueuedMessages` | `maxQueueSize` |
-| `connectionTimeout` | See [below](#connection-timeout) |
+| `connectionTimeout` | `connectTimeout` |
 | `startClosed` | Not needed: call `connect()` when you are ready |
 | `shouldReconnectOnClose` (`partysocket`) | `reconnectPolicy: (event, attempt) => boolean` |
 | `debug` | `debug` |
@@ -91,18 +92,3 @@ Without a random part, all clients come back at the same moment after a server r
 | `bufferedAmount` | `getBufferedAmount()` for the socket, `getQueueSize()` for the number of buffered messages |
 | `url`, `protocol`, `extensions` | `getUrl()`, `getProtocol()`, `getExtensions()` |
 | `binaryType = value` | the `binaryType` option |
-
-## Connection timeout
-
-```typescript
-import { WebSocketClient } from "js-websocket-reconnect-client";
-
-const client = new WebSocketClient("wss://example.com");
-let timer: ReturnType<typeof setTimeout> | undefined;
-client.on("statechange", ({ next }) => {
-	clearTimeout(timer);
-	if (next.kind === "connecting") timer = setTimeout(() => client.restart(), 4000);
-});
-```
-
-`restart()` connects again at once and starts counting attempts from zero. So while the server does not answer, this tries every 4 seconds, without backoff and without a limit.

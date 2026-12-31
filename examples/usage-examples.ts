@@ -24,6 +24,7 @@ const advanced = new WebSocketClient(ECHO_URL, undefined, {
 	backoffJitter: 250,
 	reconnectRetryMaxNumber: 0, // never give up
 	maxQueueSize: 50, // messages sent while offline are delivered after reconnect
+	connectTimeout: 10_000, // an attempt that takes longer has failed
 	heartbeatInterval: 5_000,
 	heartbeatTimeout: 15_000, // reconnect if nothing is received for 15s
 	pingMessage: () => JSON.stringify({ type: "ping", at: Date.now() }),
