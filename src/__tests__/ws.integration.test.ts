@@ -37,6 +37,28 @@ describe("with the ws package", () => {
 		await client.shutdown(1000);
 	});
 
+	it("asks a URL function for a new URL when it reconnects", async () => {
+		const seen: Array<string | undefined> = [];
+		server.on("connection", (socket, request) => {
+			seen.push(request.url);
+			if (seen.length === 1) socket.terminate();
+		});
+		let token = 0;
+		const client = new WebSocketClient(async () => `${url}/?token=${++token}`, undefined, {
+			WebSocketImpl: wsImpl,
+			logger: silentLogger,
+			backoffBase: 10,
+			backoffJitter: 0,
+		});
+		const dropped = new Promise((resolve) => client.once("close", resolve));
+		await client.connect();
+		await dropped;
+		await client.connect();
+		expect(seen).toEqual(["/?token=1", "/?token=2"]);
+		expect(client.getUrl()).toBe(`${url}/?token=2`);
+		await client.shutdown(1000);
+	});
+
 	it("does not crash when a still-connecting socket is replaced (restart before the handshake)", async () => {
 		const uncaught: unknown[] = [];
 		const onUncaught = (error: unknown) => uncaught.push(error);

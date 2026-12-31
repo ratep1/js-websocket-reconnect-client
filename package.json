@@ -123,23 +123,23 @@
 			"name": "ESM",
 			"path": "dist/index.js",
 			"import": "{ WebSocketClient }",
-			"limit": "6.3 kB"
+			"limit": "6.5 kB"
 		},
 		{
 			"name": "ESM with schemaCodec",
 			"path": "dist/index.js",
 			"import": "{ WebSocketClient, schemaCodec }",
-			"limit": "6.5 kB"
+			"limit": "6.7 kB"
 		},
 		{
 			"name": "CJS",
 			"path": "dist/index.cjs",
-			"limit": "6.6 kB"
+			"limit": "6.8 kB"
 		},
 		{
 			"name": "UMD",
 			"path": "dist/index.umd.js",
-			"limit": "6.6 kB"
+			"limit": "6.8 kB"
 		}
 	],
 	"bugs": {
