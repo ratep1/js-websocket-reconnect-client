@@ -5,6 +5,7 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 ## Releasing
 
 1. Merge `develop` into `main` with a **merge commit** (not squash, so the individual commits stay visible to release-please).
+   Leave the **description of the merge commit empty**, here and when a PR is merged into `develop`: `gh pr merge <number> --merge --body ""`, or clear the lower text field on GitHub. GitHub puts the title of the PR there, and release-please would list a `feat:` or `fix:` title as one more change. No repository setting turns this off.
 2. The **Release** workflow opens or updates a PR called `chore(main): release X.Y.Z` with the new version in `package.json` and `jsr.json`, and a new `CHANGELOG.md` section. Edit the changelog text in that PR if needed, right before merging: later pushes to `main` regenerate it.
 3. Merge that PR. The workflow tags `vX.Y.Z`, creates the GitHub release, runs `yarn prepublishOnly` on the tag and publishes the tarball to npm with provenance, then to JSR and GitHub Pages if they are enabled.
 4. Merge `main` back into `develop` (merge commit), so `develop` has the new version and changelog.
