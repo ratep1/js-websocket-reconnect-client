@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/ratep1/js-websocket-reconnect-client/compare/v0.1.0...v0.2.0) (2026-12-31)
+
+
+### Features
+
+* accept a function that returns the URL, called for every attempt ([#38](https://github.com/ratep1/js-websocket-reconnect-client/issues/38)) ([535dc9b](https://github.com/ratep1/js-websocket-reconnect-client/commit/535dc9ba11bd87b553f597dc73c9cf728c33d7aa))
+* limit how long an attempt may take with `connectTimeout` (off by default) ([#39](https://github.com/ratep1/js-websocket-reconnect-client/issues/39)) ([b519e4a](https://github.com/ratep1/js-websocket-reconnect-client/commit/b519e4a06b1b55d92ae261410d9af23b1c25a9d7))
+
 ## [0.1.0](https://github.com/ratep1/js-websocket-reconnect-client/compare/v0.0.15...v0.1.0) (2026-12-24)
 
 
