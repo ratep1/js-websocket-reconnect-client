@@ -10,11 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Features
 
-* accept a function that returns the URL ([e184494](https://github.com/ratep1/js-websocket-reconnect-client/commit/e184494495c58bfe9238437fcc79bd11f6baeefb))
-* accept a function that returns the URL ([535dc9b](https://github.com/ratep1/js-websocket-reconnect-client/commit/535dc9ba11bd87b553f597dc73c9cf728c33d7aa))
-* limit how long an attempt may take with connectTimeout ([c157b93](https://github.com/ratep1/js-websocket-reconnect-client/commit/c157b9347b4bab51401a2a5cf3713d074d0a6d6d))
-* limit how long an attempt may take with connectTimeout ([b519e4a](https://github.com/ratep1/js-websocket-reconnect-client/commit/b519e4a06b1b55d92ae261410d9af23b1c25a9d7))
-* URL function and connectTimeout for 0.2.0 ([6953570](https://github.com/ratep1/js-websocket-reconnect-client/commit/6953570707f7f4135cdd041dbe5f1dd2e7c225d4))
+* accept a function that returns the URL, called for every attempt ([#38](https://github.com/ratep1/js-websocket-reconnect-client/issues/38)) ([535dc9b](https://github.com/ratep1/js-websocket-reconnect-client/commit/535dc9ba11bd87b553f597dc73c9cf728c33d7aa))
+* limit how long an attempt may take with `connectTimeout` (off by default) ([#39](https://github.com/ratep1/js-websocket-reconnect-client/issues/39)) ([b519e4a](https://github.com/ratep1/js-websocket-reconnect-client/commit/b519e4a06b1b55d92ae261410d9af23b1c25a9d7))
 
 ## [0.1.0](https://github.com/ratep1/js-websocket-reconnect-client/compare/v0.0.15...v0.1.0) (2026-12-24)
 
